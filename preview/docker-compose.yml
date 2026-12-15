@@ -15,7 +15,7 @@ services:
     environment:
       # Another display: set DISPLAY_NAME and CONFIG_FILE before docker compose up.
       DISPLAY_NAME: "${DISPLAY_NAME:-tycho}"
-      CONFIG_FILE: "${CONFIG_FILE:-epaperoffice.yaml}"
+      CONFIG_FILE: "${CONFIG_FILE:-tycho-epaper.yaml}"
       # Local sprintdashboard on this PC (see README.md).
       LOCAL_DASHBOARD: "http://host.docker.internal:3033"
     extra_hosts:

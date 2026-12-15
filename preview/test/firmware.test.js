@@ -1,4 +1,4 @@
-// Runs the real display lambda from esphome/epaperoffice.yaml and checks the
+// Runs the real display lambda from esphome/tycho-epaper.yaml and checks the
 // layout: "My PRs" + climate, two tables, row split, footer.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -8,7 +8,7 @@ import { compileLambda } from '../public/translate.js';
 import { formatPrintf } from '../public/printf.js';
 
 const lambda = compileLambda(
-  loadDisplayConfig(readFileSync(new URL('../../esphome/epaperoffice.yaml', import.meta.url), 'utf8')).lambda,
+  loadDisplayConfig(readFileSync(new URL('../../esphome/tycho-epaper.yaml', import.meta.url), 'utf8')).lambda,
 );
 
 function draw({ mine = '', reviews = '', connected = true, fetched = '14:15', usage = 'Session: 6% - Weekly: 3% - Reset @ 19:29' } = {}) {

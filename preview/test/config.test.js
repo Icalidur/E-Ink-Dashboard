@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { loadDisplayConfig } from '../lib/config.js';
 
-const realYaml = readFileSync(new URL('../../esphome/epaperoffice.yaml', import.meta.url), 'utf8');
+const realYaml = readFileSync(new URL('../../esphome/tycho-epaper.yaml', import.meta.url), 'utf8');
 
 test('extracts the display lambda from the real firmware config', () => {
   const cfg = loadDisplayConfig(realYaml);

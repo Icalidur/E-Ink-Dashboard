@@ -24,7 +24,7 @@ const TYPES = {
 
 export function createPreviewServer({
   configDir,
-  configFile = 'epaperoffice.yaml',
+  configFile = 'tycho-epaper.yaml',
   feeds, // { 'my-prs': { sample, local, spark }, 'review-requests': {...} }
   publicDir = join(HERE, 'public'),
   fontsDir = join(HERE, 'node_modules', '@fontsource', 'inter', 'files'),
@@ -197,7 +197,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   const port = Number(process.env.PORT ?? 8080);
   const server = createPreviewServer({
     configDir: process.env.CONFIG_DIR ?? join(HERE, '..', 'esphome'),
-    configFile: process.env.CONFIG_FILE || 'epaperoffice.yaml',
+    configFile: process.env.CONFIG_FILE || 'tycho-epaper.yaml',
     feeds: feedSources(process.env),
   });
   server.listen(port, () => console.log(`E-paper preview running at http://localhost:${port}`));

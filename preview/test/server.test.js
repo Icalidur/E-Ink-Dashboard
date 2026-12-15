@@ -23,7 +23,7 @@ let dir, server, base, upstream, upstreamUrl;
 before(async () => {
   dir = mkdtempSync(join(tmpdir(), 'epaper-preview-'));
   mkdirSync(join(dir, 'config'));
-  writeFileSync(join(dir, 'config', 'epaperoffice.yaml'), YAML);
+  writeFileSync(join(dir, 'config', 'tycho-epaper.yaml'), YAML);
   writeFileSync(join(dir, 'my-prs.txt'), 'common|Approved|Sample PR');
   writeFileSync(join(dir, 'review-requests.txt'), 'portal|alexdemo|Please review');
 
@@ -107,7 +107,7 @@ test('saving the YAML sends a change event', async () => {
   const controller = new AbortController();
   const res = await fetch(`${base}/api/events`, { signal: controller.signal });
   const reader = res.body.getReader();
-  setTimeout(() => writeFileSync(join(dir, 'config', 'epaperoffice.yaml'), YAML + '\n'), 150);
+  setTimeout(() => writeFileSync(join(dir, 'config', 'tycho-epaper.yaml'), YAML + '\n'), 150);
   let seen = '';
   while (!seen.includes('event: change')) {
     const { value, done } = await reader.read();
@@ -119,7 +119,7 @@ test('saving the YAML sends a change event', async () => {
 });
 
 test('invalid YAML gives a 500 with the error message', async () => {
-  writeFileSync(join(dir, 'config', 'epaperoffice.yaml'), 'display:\n  - lambda: |-\n x\n   : [unclosed');
+  writeFileSync(join(dir, 'config', 'tycho-epaper.yaml'), 'display:\n  - lambda: |-\n x\n   : [unclosed');
   const res = await fetch(`${base}/api/display`);
   assert.equal(res.status, 500);
   assert.match((await res.json()).error, /YAML/);

@@ -2,7 +2,7 @@
   "name": "epaper-preview",
   "version": "1.0.0",
   "private": true,
-  "description": "Local preview of the office e-paper screen, drawn from esphome/epaperoffice.yaml",
+  "description": "Local preview of the office e-paper screen, drawn from esphome/tycho-epaper.yaml",
   "type": "module",
   "main": "server.js",
   "scripts": {

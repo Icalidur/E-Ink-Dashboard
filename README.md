@@ -73,7 +73,7 @@ For a display called `maria` (small letters, digits and `-`):
    `{{MARIA_DESK_MAC}}`: the MAC address of the network adapter at that desk. Put the value in `.env`, and add the
    line from the script to the crontab on spark. Without it the display
    always shows the data.
-4. **Firmware.** Copy `esphome/epaperoffice.yaml` to `esphome/maria-epaper.yaml` and change the `name` and
+4. **Firmware.** Copy `esphome/tycho-epaper.yaml` to `esphome/maria-epaper.yaml` and change the `name` and
    `friendly_name`, `wifi_static_ip` (`{{MARIA_DISPLAY_IP}}`, with the value in `.env`), the three feed addresses, the hotspot's `ssid` and the three `!secret` names.
    Put the new secrets in `esphome/secrets.yaml` and in `secrets.yaml` on spark. Use new values: don't share
    passwords between displays.

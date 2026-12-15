@@ -1,7 +1,7 @@
 # E-paper screen preview
 
 Shows how the office e-paper screen will look, drawn from the real
-`esphome/epaperoffice.yaml`, in a web page on this PC. Nothing is sent to
+`esphome/tycho-epaper.yaml`, in a web page on this PC. Nothing is sent to
 spark or the device.
 
 ## Start
@@ -17,7 +17,7 @@ Without Docker: `npm install` then `npm start` (needs Node 20+).
 
 ## Use
 
-- Edit `esphome/epaperoffice.yaml` (the `display:` lambda, fonts) and save:
+- Edit `esphome/tycho-epaper.yaml` (the `display:` lambda, fonts) and save:
   the page redraws within about a second.
 - **PR feeds**: the screen draws two feeds, *My PRs* and *Review requests*.
   The source picks where both come from:

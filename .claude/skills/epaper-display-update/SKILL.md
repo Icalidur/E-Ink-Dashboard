@@ -1,6 +1,6 @@
 ---
 name: epaper-display-update
-description: How to change what the office e-paper display (EpaperOffice1, the 7.5" ESP32-S3 reTerminal screen at the office) shows, and how to roll the change out. It covers the ClaudeUsageScreen tray app that gathers the data and pushes it to spark, the feeds on the sprintdashboard (spark, port 3033: /tycho/epaper/my-prs.txt, /tycho/epaper/review-requests.txt, /tycho/epaper/claude-usage.txt), whose PRs and review requests it lists, the Claude usage line, the columns and wording, and the ESPHome firmware (layout, fonts, refresh schedule, header, temperature). Use this whenever someone wants to change, fix, restyle or redeploy the epaper/e-paper/office display, make it show someone else's PRs, change the PR list on the office screen, edit epaperoffice.yaml or the sprintdashboard, or asks why the display shows something wrong or stale, even if they only say "the screen in the office" or "the PR display".
+description: How to change what the office e-paper display (EpaperOffice1, the 7.5" ESP32-S3 reTerminal screen at the office) shows, and how to roll the change out. It covers the ClaudeUsageScreen tray app that gathers the data and pushes it to spark, the feeds on the sprintdashboard (spark, port 3033: /tycho/epaper/my-prs.txt, /tycho/epaper/review-requests.txt, /tycho/epaper/claude-usage.txt), whose PRs and review requests it lists, the Claude usage line, the columns and wording, and the ESPHome firmware (layout, fonts, refresh schedule, header, temperature). Use this whenever someone wants to change, fix, restyle or redeploy the epaper/e-paper/office display, make it show someone else's PRs, change the PR list on the office screen, edit tycho-epaper.yaml or the sprintdashboard, or asks why the display shows something wrong or stale, even if they only say "the screen in the office" or "the PR display".
 ---
 
 # Updating the office e-paper display
@@ -35,7 +35,7 @@ Decide first which piece the change belongs in:
 | Whose PRs are shown | `github.epaperLogin` in `%APPDATA%\ClaudeUsageScreen\settings.json` on Tycho's PC | exit the tray app, edit, start it again |
 | Which PRs (filters, merged-today, review requests, repos), or a new source | `Services/Gather/` in the ClaudeUsageScreen repo | build and install the app |
 | Sort order, status labels, truncation, repo name shortening, "out of date" texts | `tycho-epaper.js` (formatting), `feeds.js` and `sources.js` in `sprintdashboard/` | rebuild container |
-| Layout, column positions, fonts, titles, empty-table text, footer time, temperature offset, refresh schedule, row split between the tables | ESPHome `epaperoffice.yaml` | compile + OTA flash the device |
+| Layout, column positions, fonts, titles, empty-table text, footer time, temperature offset, refresh schedule, row split between the tables | ESPHome `tycho-epaper.yaml` | compile + OTA flash the device |
 | A new column or a new table | both: add or extend a feed, then parse/draw it in the firmware | container first, then firmware |
 
 Prefer server-side changes when possible. They take seconds, can be tested with `curl`, and can't brick the device. The firmware only splits each line on `|` and prints the fields.
@@ -74,7 +74,7 @@ Spark itself has no git. The live files on spark are what runs. **Make a dated b
 There are two repos, which only share the data files. This one, `InkScreenDisplay`, has the dashboard and the display. It's a public repo on Tycho's personal GitHub account, so commit with that identity, not a work address: check `git config user.email` first. The tray app that gathers and pushes the data is in the `ClaudeUsageScreen` repo. Paths in this skill are relative to this repo, unless they name ClaudeUsageScreen or are on spark. This repo has:
 
 - `sprintdashboard/`: the dashboard (without `data/`)
-- `esphome/epaperoffice.yaml`: the firmware config. Its passwords are `!secret` names. The values are in `esphome/secrets.yaml` (ignored by git, so it only exists on this PC) and in spark's own `secrets.yaml`.
+- `esphome/tycho-epaper.yaml`: the firmware config. Its passwords are `!secret` names. The values are in `esphome/secrets.yaml` (ignored by git, so it only exists on this PC) and in spark's own `secrets.yaml`.
 - `preview/`: a local preview of the screen at http://localhost:8080 (`cd preview; docker compose up --build -d`). It draws the `display:` lambda from the YAML and redraws on save. It's close to the panel, not pixel-exact. See `preview/README.md`.
 - `deploy/deploy.ps1`: pushes changes to spark
 
@@ -238,10 +238,10 @@ The device fetches every minute, so a feed change shows within a minute. To see 
 
 - Device: Seeed reTerminal E-series style board, ESP32-S3 (`esp32-s3-devkitc-1`, esp-idf), Waveshare 7.5" V2 panel (800×480, black/white), driven as model `7.50inV2p`, SHT4x temperature/humidity sensor on I2C 0x44, refresh button on GPIO3, buzzer on GPIO45.
 - Name: `epaperoffice1`, static IP `$TYCHO_DISPLAY_IP`, gateway `$OFFICE_GATEWAY`.
-- Config: `epaperoffice.yaml` inside the `esphome` container at `/config/`, which is `$SPARK_ESPHOME_DIR` on the host. Wi-Fi credentials, the API key, the OTA password and the hotspot password are in `secrets.yaml` next to it. The folder is **owned by root**. `$SPARK_USER` can overwrite `epaperoffice.yaml` in place, but can't create, move or delete files there. That's why `deploy.ps1` validates a copy in `/tmp` inside the container.
+- Config: `tycho-epaper.yaml` inside the `esphome` container at `/config/`, which is `$SPARK_ESPHOME_DIR` on the host. Wi-Fi credentials, the API key, the OTA password and the hotspot password are in `secrets.yaml` next to it. The folder is **owned by root**. `$SPARK_USER` can overwrite `tycho-epaper.yaml` in place, but can't create, move or delete files there. That's why `deploy.ps1` validates a copy in `/tmp` inside the container.
 - ESPHome dashboard (container `esphome`, version 2026.3.x) runs on spark. Home Assistant (`homeassistant` container, `$HOME_ASSISTANT_URL`) talks to the device over the ESPHome native API for the temperature sensor.
 
-`epaperoffice.yaml` refers to its passwords as `!secret epaperoffice_api_key`, `epaperoffice_ota_password` and `epaperoffice_ap_password`. Never write a value in the YAML: it's in a public repo. The network addresses are `{{NAME}}` placeholders from `.env`, so the YAML only compiles after `deploy.ps1` filled them in. `secrets.yaml` on spark is owned by root, so add a new name through the container, which runs as root: `docker exec -i esphome sh -c 'cat >> /config/secrets.yaml'`. Back it up first, and never print it.
+`tycho-epaper.yaml` refers to its passwords as `!secret epaperoffice_api_key`, `epaperoffice_ota_password` and `epaperoffice_ap_password`. Never write a value in the YAML: it's in a public repo. The network addresses are `{{NAME}}` placeholders from `.env`, so the YAML only compiles after `deploy.ps1` filled them in. `secrets.yaml` on spark is owned by root, so add a new name through the container, which runs as root: `docker exec -i esphome sh -c 'cat >> /config/secrets.yaml'`. Back it up first, and never print it.
 
 ### What's in the YAML (map of the parts you'd edit)
 
@@ -268,14 +268,14 @@ The device must be powered on and reachable. Check with `ping $TYCHO_DISPLAY_IP`
 ```bash
 # on spark
 cd $SPARK_ESPHOME_DIR
-cp epaperoffice.yaml archive/epaperoffice.yaml.bak-$(date +%Y%m%d)   # archive/ is root-owned: if cp fails, back up into ~ instead
+cp tycho-epaper.yaml archive/tycho-epaper.yaml.bak-$(date +%Y%m%d)   # archive/ is root-owned: if cp fails, back up into ~ instead
 # edit (the file is owned by uid 1000 = $SPARK_USER, so it's editable directly), then:
-docker exec esphome esphome config  /config/epaperoffice.yaml          # validate, fast
-docker exec esphome esphome compile /config/epaperoffice.yaml          # a few minutes the first time
-docker exec esphome esphome upload  /config/epaperoffice.yaml --device $TYCHO_DISPLAY_IP
-docker exec -it esphome esphome logs /config/epaperoffice.yaml --device $TYCHO_DISPLAY_IP   # Ctrl+C stops it (needs -it)
+docker exec esphome esphome config  /config/tycho-epaper.yaml          # validate, fast
+docker exec esphome esphome compile /config/tycho-epaper.yaml          # a few minutes the first time
+docker exec esphome esphome upload  /config/tycho-epaper.yaml --device $TYCHO_DISPLAY_IP
+docker exec -it esphome esphome logs /config/tycho-epaper.yaml --device $TYCHO_DISPLAY_IP   # Ctrl+C stops it (needs -it)
 # non-interactive: put the timeout INSIDE the container
-docker exec esphome timeout 60 esphome logs /config/epaperoffice.yaml --device $TYCHO_DISPLAY_IP
+docker exec esphome timeout 60 esphome logs /config/tycho-epaper.yaml --device $TYCHO_DISPLAY_IP
 ```
 
 You can also open the ESPHome dashboard in a browser and use Edit, then Install, then Wirelessly. It does the same thing.
