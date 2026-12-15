@@ -82,10 +82,14 @@ function firstName(name) {
   return String(name ?? '').trim().split(/\s+/)[0];
 }
 
+// The author column is 120 px wide. 10 characters fit with a gap before the
+// title, also with wide letters: "mohammed-…" is 110 px, and with 13 it was 147.
+const MAX_AUTHOR = 10;
+
 // Review requests: repo|author|title. The author is the first name from the
 // GitHub profile, or the login when the profile has no name (and for apps).
 export function formatReviewRequests(prs, ignoredKeys) {
-  return feed(prs, ignoredKeys, (pr) => truncate(firstName(pr.authorName) || pr.author, 13));
+  return feed(prs, ignoredKeys, (pr) => truncate(firstName(pr.authorName) || pr.author, MAX_AUTHOR));
 }
 
 // Claude usage line for the footer, from claude-usage.json:

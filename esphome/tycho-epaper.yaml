@@ -543,7 +543,7 @@ display:
 
       const int x_repo = 12;
       const int x_col2 = 132;      // Status or Author
-      const int x_title = 252;     // col2 is 120 px: fits a 13-character author
+      const int x_title = 252;     // col2 is 120 px: fits a 10-character author
       const int x_end = 788;
       const int line_h = 20;
       const int rows_top = 74;     // first row of My PRs

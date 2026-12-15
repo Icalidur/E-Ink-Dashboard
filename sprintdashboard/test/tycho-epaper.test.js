@@ -58,9 +58,9 @@ test('formatReviewRequests writes repo|author|title', () => {
   assert.equal(formatReviewRequests([pr({ repo: 'Example-Org/example-portal' })], none), 'portal|alexdemo|Title');
 });
 
-test('long author names are cut at 13 characters', () => {
+test('long author names are cut at 10 characters', () => {
   const [, author] = formatReviewRequests([pr({ author: 'averyveryverylongname' })], none).split('|');
-  assert.equal(author.length, 13);
+  assert.equal(author.length, 10);
   assert.ok(author.endsWith('…'));
 });
 
@@ -115,15 +115,19 @@ test('the author column shows the first name from the GitHub profile', () => {
 });
 
 test('without a profile name the author column falls back to the login', () => {
-  assert.equal(formatReviewRequests([pr({ author: 'maria-example-dev', authorName: '' })], none), 'common|maria-exampl…|Title');
+  assert.equal(formatReviewRequests([pr({ author: 'maria-example-dev', authorName: '' })], none), 'common|maria-exa…|Title');
   assert.equal(formatReviewRequests([pr({ author: 'octocat', authorName: null })], none), 'common|octocat|Title');
   assert.equal(formatReviewRequests([pr({ author: 'alexdemo' })], none), 'common|alexdemo|Title');
+});
+
+test('a first name of 10 characters is shown whole', () => {
+  assert.equal(formatReviewRequests([pr({ authorName: 'Christiaan Example' })], none), 'common|Christiaan|Title');
 });
 
 test('extra spaces in the profile name are ignored and long first names are cut', () => {
   assert.equal(formatReviewRequests([pr({ authorName: '  Maria   Example ' })], none), 'common|Maria|Title');
   const [, author] = formatReviewRequests([pr({ authorName: 'Maximiliaanjohannes Example' })], none).split('|');
-  assert.equal(author.length, 13);
+  assert.equal(author.length, 10);
   assert.ok(author.endsWith('…'));
 });
 
