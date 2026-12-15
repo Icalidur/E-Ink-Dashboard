@@ -9,6 +9,7 @@ import express from 'express';
 import { readSource, noUpdateSince } from './sources.js';
 
 export function createFeeds({ name, feeds }, { dataRoot, now }) {
+  if (Object.hasOwn(feeds, 'all')) throw new Error(`${name}: a feed can't be called "all"`);
   const dataDir = path.join(dataRoot, name);
   fs.mkdirSync(dataDir, { recursive: true });
 
@@ -46,6 +47,22 @@ export function createFeeds({ name, feeds }, { dataRoot, now }) {
       res.type('text/plain; charset=utf-8').send(text);
     });
   }
+  // Everything in one answer, so a display needs only one call: each feed
+  // under a line "== <feed>". The feeds on their own are for the preview and
+  // for checking by hand.
+  router.get('/all.txt', (_req, res) => {
+    const parts = Object.entries(feeds).map(([feed, render]) => {
+      let text;
+      try {
+        text = render(tools);
+      } catch (err) {
+        console.error(`${name}/${feed}: ${err.stack}`);
+        text = 'HTTP 500'; // what the display shows for a failing feed
+      }
+      return `== ${feed}\n${text}`;
+    });
+    res.type('text/plain; charset=utf-8').send(parts.join('\n'));
+  });
   return router;
 }
 

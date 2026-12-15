@@ -98,7 +98,7 @@ $RemoteBackups = Get-EnvValue 'SPARK_BACKUP_DIR'   # the archive/ folder of esph
 # config in esphome/ and the feeds it reads. Its IP address is <NAME>_DISPLAY_IP
 # in .env.
 $Displays = [ordered]@{
-  tycho = @{ Yaml = 'tycho-epaper.yaml'; Feeds = 'my-prs', 'review-requests', 'claude-usage', 'next-meeting', 'meetings' }
+  tycho = @{ Yaml = 'tycho-epaper.yaml'; Feeds = @('all') }
 }
 if (-not $Displays.Contains($Display)) { throw "Unknown display '$Display'. Known: $($Displays.Keys -join ', ')." }
 $Yaml = $Displays[$Display].Yaml

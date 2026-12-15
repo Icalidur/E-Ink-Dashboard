@@ -7,11 +7,13 @@ import { meetingsFeed, nextMeetingFeed } from './meetings.js';
 export default {
   name: 'tycho',
   feeds: {
-    'my-prs': table('my-prs', ({ prs }, hidden) => formatMyPrs(prs, hidden)), // repo|status|title
-    'review-requests': table('review-requests', ({ prs }, hidden) => formatReviewRequests(prs, hidden)), // repo|author|title
+    // The long lists last: if all.txt ever gets too long for the device, only
+    // the end of a table is lost.
     'claude-usage': usageLine, // one line for the footer
     'next-meeting': nextMeetingFeed, // one line above the footer: +x|time|online|name
     meetings: meetingsFeed, // the second screen: "# Today - …", then time|online|name
+    'my-prs': table('my-prs', ({ prs }, hidden) => formatMyPrs(prs, hidden)), // repo|status|title
+    'review-requests': table('review-requests', ({ prs }, hidden) => formatReviewRequests(prs, hidden)), // repo|author|title
   },
 };
 
@@ -27,7 +29,7 @@ function usageLine({ atDesk, read, noUpdateSince }) {
   return `Claude usage: ${noUpdateSince(fetchedAt).replace('No', 'no')}`;
 }
 
-export const MAX_FEED_LINES = 100; // stays well under the device's 16 KB buffer
+export const MAX_FEED_LINES = 100; // stays under the device's 32 KB buffer for all.txt
 
 // Short, fixed-width-ish status labels that fit the e-paper column.
 export const EPAPER_STATUS = {

@@ -17,14 +17,15 @@ ClaudeUsageScreen  (tray app on Tycho's PC, C#)
 $SPARK_DASHBOARD_DIR/data/tycho/*.json on spark
    ▼
 sprintdashboard  (Node/Express, Docker container on spark, port 3033; no logins)
-   │  GET /tycho/epaper/my-prs.txt           → repo|status|title per line
-   │  GET /tycho/epaper/review-requests.txt  → repo|author|title per line
-   │  GET /tycho/epaper/claude-usage.txt     → one footer line
-   │  GET /tycho/epaper/next-meeting.txt     → +x|time|online|name, one line
-   │  GET /tycho/epaper/meetings.txt         → "# day", then time|online|name per line
+   │  GET /tycho/epaper/all.txt: one call with everything, each feed under "== <feed>"
+   │      my-prs           → repo|status|title per line
+   │      review-requests  → repo|author|title per line
+   │      claude-usage     → one footer line
+   │      next-meeting     → +x|time|online|name, one line
+   │      meetings         → "# day", then time|online|name per line
    ▼
 ESP32-S3 e-paper "epaperoffice1"  (ESPHome firmware, static IP $TYCHO_DISPLAY_IP)
-   fetches all feeds every minute, on boot, and when its refresh button is pressed,
+   fetches all.txt every minute, on boot, and when its refresh button is pressed,
    then draws the main or the meetings screen on a Waveshare 7.5" v2 panel
 ```
 
@@ -171,7 +172,8 @@ Location on spark: `$SPARK_DASHBOARD_DIR`
 
 ### How the feeds are built
 
-- There are only the five feeds under `/tycho/epaper/`. Every data file is in `data/tycho/` (the `name` in `tycho-epaper.js`). Any other address answers 404. The web page with PRs was removed on 2026-12-15.
+- The display makes **one call** per refresh: `/tycho/epaper/all.txt`, which has every feed under a line `== <feed>`. Keep it that way: new data for the display goes in a new feed in `tycho-epaper.js`, which is then in `all.txt` by itself, and gets a `section("<feed>")` line in the firmware (a test checks that the two match). A feed that fails gives `HTTP 500` in its own part only. Each feed also has its own `<feed>.txt`, for the preview and for checking by hand.
+- There are only those addresses under `/tycho/epaper/`. Every data file is in `data/tycho/` (the `name` in `tycho-epaper.js`). Any other address answers 404. The web page with PRs was removed on 2026-12-15.
 - The dashboard makes no calls to GitHub and has no logins. Every request reads the files again.
 - **Out of date:** when `fetchedAt` is more than 10 minutes old, the table shows `No update since 14:05` (with the date if it was another day) and the footer `Claude usage: no update since 14:05`. A missing or broken file gives `No data yet`, `Claude usage: unavailable`.
 - The feeds are formatted by `tycho-epaper.js`, which has tests (`npm test` in `sprintdashboard/`):
@@ -179,7 +181,7 @@ Location on spark: `$SPARK_DASHBOARD_DIR`
   - `/tycho/epaper/review-requests.txt`: `shortRepo|author|title`
   - both are sorted by PR creation date, oldest first, and leave out PRs whose key (`owner/repo#number`) is in the ignored set
   - an empty list gives an empty body, which the device shows as "None"
-  - at most 100 lines per feed, well under the device's 16 KB buffer
+  - at most 100 lines per feed, well under the device's 32 KB buffer
   - `shortRepo` = the text after the last `-` in `owner/repo`, truncated to 20 characters (`example-common` → `common`). Exceptions live in `REPO_LABELS` in `tycho-epaper.js`, keyed by repo name. Add a line there for a repo whose last word is misleading.
   - `status` comes from the `EPAPER_STATUS` map: `Approved`, `Changes req.`, `Review req.`, `No review`, `Merged`
   - `author` is the **first name** from the author's GitHub profile (`Alex Demo` → `Alex`, from `author { ... on User { name } }` in the search query). When the profile has no name, it's the login. That's the case for many people, and for GitHub apps. Truncated to 13 characters. `title` is truncated to 60. Both use `…`.
@@ -240,7 +242,7 @@ The device fetches every minute, so a feed change shows within a minute. To see 
 - UTF-8 plain text, `\n` between lines (a trailing `\r` is stripped). An empty body means an empty table ("None").
 - A line containing `|` is split into at most 3 fields: `col1|col2|title`. Everything after the second `|` stays in the title.
 - A line without `|` is printed as a full-width message
-- The device buffers at most **16 KB** per feed. Both PR tables share **13 rows** (the two days on the meetings screen share 17): if both lists fit, every row is drawn. Otherwise a list shorter than half keeps its length and the other gets the rest; else each gets half, and My PRs gets the odd row. A cut-off table ends with `+N more`. The server's sort order decides which PRs get the rows.
+- The device buffers at most **32 KB** for `all.txt`. What doesn't fit is lost from the end, so the long PR lists come last. Both PR tables share **13 rows** (the two days on the meetings screen share 17): if both lists fit, every row is drawn. Otherwise a list shorter than half keeps its length and the other gets the rest; else each gets half, and My PRs gets the odd row. A cut-off table ends with `+N more`. The server's sort order decides which PRs get the rows.
 - Column widths are small: repo 120 px, status/author 120 px, title about 536 px at Inter 16 px. That's why the server truncates. Long strings overlap the next column.
 
 ## Part 2: the firmware (ESPHome)
@@ -254,11 +256,11 @@ The device fetches every minute, so a feed change shows within a minute. To see 
 
 ### What's in the YAML (map of the parts you'd edit)
 
-- `substitutions:` pins, network settings, and one `…_url` per feed (on `http://{{SPARK_LAN_ADDRESS}}:3033/tycho/epaper/`)
+- `substitutions:` pins, network settings, and `feed_url` (on `http://{{SPARK_LAN_ADDRESS}}:3033/tycho/epaper/`)
 - `time:` two clocks, `sntp` (`network_time`) and `homeassistant` (`ha_time`), **both with `timezone: Europe/Amsterdam`**. A clock without a timezone gets the compile machine's timezone (spark: UTC). That global timezone can still change at runtime: the display asks one connected API client for the time, and takes over that client's timezone. Home Assistant sends Europe/Amsterdam, but an `esphome logs` session from the `esphome` container (UTC) sends `UTC0`. So the footer time doesn't use the global timezone: `refresh_epaper_display` formats it with its own `office_tz` substitution (`CET-1CEST,M3.5.0,M10.5.0/3`) through `parse_posix_tz` and `epoch_to_local_tm`. The SNTP clock has `on_time` `minutes: /1`, which sets the refresh schedule: every minute. History on 2026-12-14: every 15 minutes, then every 5, then every minute once the panel had partial refresh.
 - `display:` `model: 7.50inV2p` is the **partial-refresh** driver for this panel. The script `draw_screen` draws and sends the picture, not `component.update`: the driver's own `display()` sends 48,000 bytes one by one, and kept the display busy for 2.9 s per redraw (5.3 s for a full one, measured 2026-12-15). `draw_screen` gives the same panel commands but sends blocks. After an ESPHome upgrade, compare it with `WaveshareEPaper7P5InV2P::display()`. Each redraw quietly updates only changed pixels, and every 15th redraw is a full (flashing) refresh that clears ghosting. Boot and button presses count as redraws too, but switching screens is always a quiet one. The log has a line per redraw with its timing (`Quiet redraw: … ms drawing, … ms sending, … ms panel`). The old model `7.50inv2` only does full refreshes, and ESPHome refuses `full_update_every` for it. With that model, refreshing every minute would wear the panel. Someone switched the model directly on spark at 15:25 (via the ESPHome dashboard, `full_update_every: 8`), and it was synced into the repo afterwards. If the screen goes blank or garbled after a driver change, flash the previous config back.
-- `globals:` `my_prs_text`, `review_prs_text`, `claude_usage_text`, `next_meeting_text` and `meetings_text` (the feed bodies), `show_meetings` (which screen; false after a restart), `last_success_epoch` and `last_success_str` (the footer time), plus `fetch_ok` and `feeds_ok_count` (bookkeeping).
-- `script: fetch_feeds`: GETs the five feeds one after the other (16384 bytes for the PR and meetings feeds, 1024 for the one-line feeds). A 200 stores the body. A non-200 stores `HTTP <code>`, and a failed request stores `Feed request failed`, so the error appears in that table. A failing usage fetch shows `Claude usage: HTTP <code>` or `Claude usage: request failed` in the footer. When all five answered 200 it sets `fetch_ok`, then runs `refresh_epaper_display`. Boot, the 1-minute timer and the refresh button all run it.
+- `globals:` `my_prs_text`, `review_prs_text`, `claude_usage_text`, `next_meeting_text` and `meetings_text` (the feed bodies), `show_meetings` (which screen; false after a restart), `last_success_epoch` and `last_success_str` (the footer time), plus `fetch_ok` (bookkeeping).
+- `script: fetch_feeds`: GETs `all.txt` and puts each part in its own global. If the call fails, `show_feed_error` puts the error in every place: `HTTP <code>` or `Feed request failed` in the tables, and for example `Claude usage: HTTP <code>` in the footer. On a 200 it sets `fetch_ok`. Then it runs `refresh_epaper_display`. Boot, the 1-minute timer and the refresh button all run it.
 - `script: switch_screen`: run by the previous and next buttons. Flips `show_meetings` and redraws, without fetching. No beep: a button only beeps when its action may not visibly change the screen, like the refresh button.
 - `script: refresh_epaper_display`: waits up to 10 s for a valid clock, then turns `fetch_ok` into `last_success_epoch`. Taking the time after the wait means a fetch right after boot still gets a real time. It then builds `last_success_str`: `HH:MM` if that fetch was today, otherwise `dd-mm HH:MM`. Finally it reads the sensor and redraws the screen.
 - `sensor: sht4x`: temperature `filters: offset: -1.3`. Calibration happens here, and Home Assistant and the temperature page apply their own extra offsets on top.

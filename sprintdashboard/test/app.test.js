@@ -104,6 +104,30 @@ test('the meeting feeds: fresh, old, missing, broken, away', async () => {
   assert.deepEqual(await both(), [[200, ''], [200, '']]);
 });
 
+test('all.txt has every feed in one answer, each under its name', async () => {
+  prs('my-prs', FRESH);
+  usage(FRESH);
+  put('meetings', { fetchedAt: FRESH, data: { meetings: [] } });
+  assert.deepEqual(await text('/epaper/all.txt'), [200, [
+    '== claude-usage', 'Session: 6% - Weekly: 3% - Reset @ 19:29',
+    '== next-meeting', 'No upcoming meetings',
+    '== meetings', '# Today - Tue 15 Dec', '# Tomorrow - Wed 16 Dec',
+    '== my-prs', 'common|Approved|Café 1', 'common|Approved|Café 2',
+    '== review-requests', 'No data yet',
+  ].join('\n')]);
+  away();
+  assert.deepEqual(await text('/epaper/all.txt'),
+    [200, '== claude-usage\n404 - Tycho not found\n== next-meeting\n\n== meetings\n\n== my-prs\n\n== review-requests\n']);
+});
+
+test('the firmware reads all.txt, and exactly the feeds that are in it', () => {
+  const yaml = fs.readFileSync(new URL('../../esphome/tycho-epaper.yaml', import.meta.url), 'utf8');
+  assert.match(yaml, /\/tycho\/epaper\/all\.txt"/);
+  assert.equal(yaml.match(/http_request\.get:/g).length, 1);
+  const read = [...yaml.matchAll(/section\("([\w-]+)"\)/g)].map((m) => m[1]);
+  assert.deepEqual(read.sort(), Object.keys(DISPLAYS[0].feeds).sort());
+});
+
 test('hidden PRs are left out; a change to ignored.json works without a restart', async () => {
   prs('my-prs', FRESH);
   put('ignored', ['Org/example-common#1']);
@@ -163,6 +187,8 @@ test('displays have their own addresses, data, presence and hidden items', async
     assert.equal((await get('/maria/epaper/my-prs.txt'))[0], 404);
     assert.equal((await get('/tycho/epaper/tickets.txt'))[0], 404);
     assert.equal((await get('/maria/epaper/broken.txt'))[0], 500);
+    // In all.txt, one broken feed leaves the others as they are.
+    assert.deepEqual(await get('/maria/epaper/all.txt'), [200, '== tickets\nNo data yet\n== broken\nHTTP 500']);
     fs.rmSync(path.join(dir, 'tycho', 'presence.json'));
     fs.rmSync(path.join(dir, 'tycho', 'ignored.json'));
     assert.deepEqual(await get('/tycho/epaper/my-prs.txt'), [200, 'common|Approved|Café 1']);
@@ -177,6 +203,10 @@ test('two displays with one name, or a name that is no folder, are refused', () 
   for (const name of ['', '../x', 'A b', undefined]) {
     assert.throws(() => createApp({ dataRoot: dir, displays: [named(name)] }), /name/);
   }
+});
+
+test('a feed can not be called all', () => {
+  assert.throws(() => createApp({ dataRoot: dir, displays: [{ name: 'maria', feeds: { all: () => '' } }] }), /all/);
 });
 
 test('every display file in the folder is in DISPLAYS', async () => {

@@ -10,12 +10,9 @@ substitutions:
   wifi_dns1: "{{OFFICE_DNS1}}"
   wifi_dns2: "{{OFFICE_DNS2}}"
 
-  # Feeds served by the SprintDashboard app on spark ({{SPARK_LAN_ADDRESS}}:3033).
-  my_prs_url: "http://{{SPARK_LAN_ADDRESS}}:3033/tycho/epaper/my-prs.txt"
-  review_requests_url: "http://{{SPARK_LAN_ADDRESS}}:3033/tycho/epaper/review-requests.txt"
-  claude_usage_url: "http://{{SPARK_LAN_ADDRESS}}:3033/tycho/epaper/claude-usage.txt"
-  next_meeting_url: "http://{{SPARK_LAN_ADDRESS}}:3033/tycho/epaper/next-meeting.txt"
-  meetings_url: "http://{{SPARK_LAN_ADDRESS}}:3033/tycho/epaper/meetings.txt"
+  # Everything the screen shows, in one answer, served by the SprintDashboard
+  # app on spark ({{SPARK_LAN_ADDRESS}}:3033).
+  feed_url: "http://{{SPARK_LAN_ADDRESS}}:3033/tycho/epaper/all.txt"
 
   # The icon of an online meeting: mdi-headset, from iconFont.
   icon_online: "\U000F02CE"
@@ -128,7 +125,7 @@ globals:
     restore_value: no
     initial_value: '-1'
 
-  # Last fetch where all feeds answered 200: epoch (0 = never) and the
+  # Last fetch that answered 200: epoch (0 = never) and the
   # footer text (HH:MM today, dd-mm HH:MM otherwise).
   - id: last_success_epoch
     type: int
@@ -140,17 +137,12 @@ globals:
     restore_value: no
     initial_value: '""'
 
-  # Set by fetch_feeds when all feeds succeeded; turned into
+  # Set by fetch_feeds when the call succeeded; turned into
   # last_success_epoch by refresh_epaper_display once the clock is valid.
   - id: fetch_ok
     type: bool
     restore_value: no
     initial_value: 'false'
-
-  - id: feeds_ok_count
-    type: int
-    restore_value: no
-    initial_value: '0'
 
 output:
   - platform: ledc
@@ -329,109 +321,66 @@ script:
           id: draw_screen
           quick: false
 
-  # Fetches all feeds, then redraws. A failing feed shows its error in its own
-  # place; the footer time only moves when all of them succeed.
+  # Fetches everything in one call, then redraws. The answer has a line
+  # "== <feed>" above the text of each feed. If the call fails, the error is
+  # shown in every place, and the footer time doesn't move.
   - id: fetch_feeds
     mode: single
     then:
-      - lambda: 'id(feeds_ok_count) = 0;'
       - http_request.get:
-          url: ${my_prs_url}
+          url: ${feed_url}
           capture_response: true
-          max_response_buffer_size: 16384
+          max_response_buffer_size: 32768
           on_response:
             then:
               - lambda: |-
-                  if (response->status_code == 200) {
-                    id(my_prs_text) = body;
-                    id(feeds_ok_count) += 1;
-                  } else {
-                    ESP_LOGW("epaper_feeds", "My PRs feed HTTP %u", (unsigned) response->status_code);
-                    id(my_prs_text) = std::string("HTTP ") + std::to_string(response->status_code);
+                  if (response->status_code != 200) {
+                    ESP_LOGW("epaper_feeds", "Feed HTTP %u", (unsigned) response->status_code);
+                    id(show_feed_error).execute(std::string("HTTP ") + std::to_string(response->status_code));
+                    return;
                   }
+                  // The text of one feed: up to the next "== " line.
+                  auto section = [&](const std::string &name) -> std::string {
+                    const std::string head = "== " + name + "\n";
+                    size_t start = body.compare(0, head.size(), head) == 0 ? 0 : body.find("\n" + head);
+                    if (start == std::string::npos) {
+                      ESP_LOGW("epaper_feeds", "No %s in the feed", name.c_str());
+                      return "Missing in the feed";
+                    }
+                    start += head.size() + (start == 0 ? 0 : 1);
+                    // From the line break before the text, so an empty text is
+                    // found too.
+                    size_t end = body.find("\n== ", start - 1);
+                    if (end == std::string::npos)
+                      return body.substr(start);
+                    return end < start ? std::string() : body.substr(start, end - start);
+                  };
+                  id(claude_usage_text) = section("claude-usage");
+                  id(next_meeting_text) = section("next-meeting");
+                  id(meetings_text) = section("meetings");
+                  id(my_prs_text) = section("my-prs");
+                  id(review_prs_text) = section("review-requests");
+                  id(fetch_ok) = true;
           on_error:
             then:
               - lambda: |-
-                  ESP_LOGW("epaper_feeds", "My PRs feed request failed");
-                  id(my_prs_text) = "Feed request failed";
-      - http_request.get:
-          url: ${review_requests_url}
-          capture_response: true
-          max_response_buffer_size: 16384
-          on_response:
-            then:
-              - lambda: |-
-                  if (response->status_code == 200) {
-                    id(review_prs_text) = body;
-                    id(feeds_ok_count) += 1;
-                  } else {
-                    ESP_LOGW("epaper_feeds", "Review requests feed HTTP %u", (unsigned) response->status_code);
-                    id(review_prs_text) = std::string("HTTP ") + std::to_string(response->status_code);
-                  }
-          on_error:
-            then:
-              - lambda: |-
-                  ESP_LOGW("epaper_feeds", "Review requests feed request failed");
-                  id(review_prs_text) = "Feed request failed";
-      - http_request.get:
-          url: ${claude_usage_url}
-          capture_response: true
-          max_response_buffer_size: 1024
-          on_response:
-            then:
-              - lambda: |-
-                  if (response->status_code == 200) {
-                    id(claude_usage_text) = body;
-                    id(feeds_ok_count) += 1;
-                  } else {
-                    ESP_LOGW("epaper_feeds", "Claude usage feed HTTP %u", (unsigned) response->status_code);
-                    id(claude_usage_text) = std::string("Claude usage: HTTP ") + std::to_string(response->status_code);
-                  }
-          on_error:
-            then:
-              - lambda: |-
-                  ESP_LOGW("epaper_feeds", "Claude usage feed request failed");
-                  id(claude_usage_text) = "Claude usage: request failed";
-      - http_request.get:
-          url: ${next_meeting_url}
-          capture_response: true
-          max_response_buffer_size: 1024
-          on_response:
-            then:
-              - lambda: |-
-                  if (response->status_code == 200) {
-                    id(next_meeting_text) = body;
-                    id(feeds_ok_count) += 1;
-                  } else {
-                    ESP_LOGW("epaper_feeds", "Next meeting feed HTTP %u", (unsigned) response->status_code);
-                    id(next_meeting_text) = std::string("Meetings: HTTP ") + std::to_string(response->status_code);
-                  }
-          on_error:
-            then:
-              - lambda: |-
-                  ESP_LOGW("epaper_feeds", "Next meeting feed request failed");
-                  id(next_meeting_text) = "Meetings: request failed";
-      - http_request.get:
-          url: ${meetings_url}
-          capture_response: true
-          max_response_buffer_size: 16384
-          on_response:
-            then:
-              - lambda: |-
-                  if (response->status_code == 200) {
-                    id(meetings_text) = body;
-                    id(feeds_ok_count) += 1;
-                  } else {
-                    ESP_LOGW("epaper_feeds", "Meetings feed HTTP %u", (unsigned) response->status_code);
-                    id(meetings_text) = std::string("HTTP ") + std::to_string(response->status_code);
-                  }
-          on_error:
-            then:
-              - lambda: |-
-                  ESP_LOGW("epaper_feeds", "Meetings feed request failed");
-                  id(meetings_text) = "Feed request failed";
-      - lambda: 'id(fetch_ok) = id(feeds_ok_count) == 5;'
+                  ESP_LOGW("epaper_feeds", "Feed request failed");
+                  id(show_feed_error).execute("request failed");
       - script.execute: refresh_epaper_display
+
+  # Puts an error in the place of every feed.
+  - id: show_feed_error
+    mode: single
+    parameters:
+      error: string
+    then:
+      - lambda: |-
+          const std::string in_table = error == "request failed" ? "Feed request failed" : error;
+          id(my_prs_text) = in_table;
+          id(review_prs_text) = in_table;
+          id(meetings_text) = in_table;
+          id(next_meeting_text) = "Meetings: " + error;
+          id(claude_usage_text) = "Claude usage: " + error;
 
 interval:
   - interval: 1min
