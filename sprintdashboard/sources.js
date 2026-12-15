@@ -35,7 +35,7 @@ const OFFICE = new Intl.DateTimeFormat('en-GB', {
   timeZone: 'Europe/Amsterdam',
   day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', year: 'numeric', hourCycle: 'h23',
 });
-function office(date) {
+export function office(date) {
   const p = Object.fromEntries(OFFICE.formatToParts(date).map(({ type, value }) => [type, value]));
   return { day: `${p.day}-${p.month}`, date: `${p.year}-${p.month}-${p.day}`, time: `${p.hour}:${p.minute}` };
 }

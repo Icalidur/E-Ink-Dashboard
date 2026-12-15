@@ -2,6 +2,7 @@
 // per line, fields split by '|'. The device draws its own titles and column
 // headers.
 import { table } from './feeds.js';
+import { meetingsFeed, nextMeetingFeed } from './meetings.js';
 
 export default {
   name: 'tycho',
@@ -9,6 +10,8 @@ export default {
     'my-prs': table('my-prs', ({ prs }, hidden) => formatMyPrs(prs, hidden)), // repo|status|title
     'review-requests': table('review-requests', ({ prs }, hidden) => formatReviewRequests(prs, hidden)), // repo|author|title
     'claude-usage': usageLine, // one line for the footer
+    'next-meeting': nextMeetingFeed, // one line above the footer: +x|time|online|name
+    meetings: meetingsFeed, // the second screen: "# Today - …", then time|online|name
   },
 };
 

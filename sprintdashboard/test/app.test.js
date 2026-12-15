@@ -83,6 +83,27 @@ test('away comes first, also with old data', async () => {
   assert.deepEqual(await text('/epaper/claude-usage.txt'), [200, '404 - Tycho not found']);
 });
 
+test('the meeting feeds: fresh, old, missing, broken, away', async () => {
+  const meetings = (fetchedAt, list) => put('meetings', { fetchedAt, data: { meetings: list } });
+  const both = async () => [await text('/epaper/next-meeting.txt'), await text('/epaper/meetings.txt')];
+  const review = { start: '2026-12-15T15:00:00+01:00', end: '2026-12-15T16:00:00+01:00', name: 'Sprint review', online: true, allDay: false };
+  assert.deepEqual(await both(), [[200, 'Meetings: no data yet'], [200, 'No data yet']]);
+  meetings(FRESH, [review]);
+  assert.deepEqual(await both(), [
+    [200, '|15:00 - 16:00|online|Sprint review'],
+    [200, '# Today - Tue 15 Dec\n15:00 - 16:00|online|Sprint review\n# Tomorrow - Wed 16 Dec'],
+  ]);
+  meetings(FRESH, []);
+  assert.deepEqual((await both())[0], [200, 'No upcoming meetings']);
+  meetings(OLD, [review]);
+  assert.deepEqual(await both(), [[200, 'Meetings: no update since 13:00'], [200, 'No update since 13:00']]);
+  meetings(FRESH, [{ ...review, start: 'soon' }]);
+  assert.deepEqual(await both(), [[200, 'Meetings: no data yet'], [200, 'No data yet']]);
+  meetings(FRESH, [review]);
+  away();
+  assert.deepEqual(await both(), [[200, ''], [200, '']]);
+});
+
 test('hidden PRs are left out; a change to ignored.json works without a restart', async () => {
   prs('my-prs', FRESH);
   put('ignored', ['Org/example-common#1']);
@@ -93,7 +114,7 @@ test('hidden PRs are left out; a change to ignored.json works without a restart'
   assert.deepEqual(await text('/epaper/my-prs.txt'), [200, 'common|Approved|Café 1\ncommon|Approved|Café 2']);
 });
 
-test('there is nothing but the three feeds', async () => {
+test('there is nothing but the feeds', async () => {
   for (const p of ['/', '/epaper/my-prs.txt', '/tycho', '/tycho/', '/tycho/api/prs', '/tycho/api/release-prs', '/tycho/api/ignored']) {
     assert.equal((await fetch(origin + p)).status, 404, p);
   }

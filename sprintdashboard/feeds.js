@@ -34,6 +34,7 @@ export function createFeeds({ name, feeds }, { dataRoot, now }) {
     read: (source, options) => readSource(dataDir, source, now(), options),
     // "No update since 14:05"
     noUpdateSince: (fetchedAt) => noUpdateSince(fetchedAt, now()),
+    now,
   };
 
   const router = express.Router();
@@ -48,17 +49,17 @@ export function createFeeds({ name, feeds }, { dataRoot, now }) {
   return router;
 }
 
-// A feed for a table. toLines(data, hidden) gets the data of <source>.json
-// and the hidden keys. Away gives an empty table, old data says since when,
+// A feed for a table. toLines(data, hidden, now) gets the data of
+// <source>.json, the hidden keys and the time. Away gives an empty table, old data says since when,
 // and a missing file or data that toLines can't use gives "No data yet".
 export function table(source, toLines) {
-  return ({ atDesk, read, hidden, noUpdateSince: since }) => {
+  return ({ atDesk, read, hidden, noUpdateSince: since, now }) => {
     if (!atDesk()) return '';
     const { state, data, fetchedAt } = read(source);
     if (state === 'missing') return NO_DATA;
     let lines;
     try {
-      lines = toLines(data, hidden());
+      lines = toLines(data, hidden(), now());
     } catch (err) {
       console.error(`${source}.json can't be shown: ${err.message}`);
       return NO_DATA;
