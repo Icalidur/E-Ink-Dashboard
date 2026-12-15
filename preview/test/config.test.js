@@ -15,6 +15,7 @@ test('extracts font ids with family, weight and pixel size', () => {
   const cfg = loadDisplayConfig(realYaml);
   assert.deepEqual(cfg.fonts.myFont, { family: 'Inter', weight: 700, size: 22 });
   assert.deepEqual(cfg.fonts.smallFont, { family: 'Inter', weight: 400, size: 16 });
+  assert.deepEqual(cfg.fonts.iconFont, { family: 'Material Design Icons', weight: 400, size: 20 });
 });
 
 test('parses ESPHome tags like !secret and !lambda', () => {

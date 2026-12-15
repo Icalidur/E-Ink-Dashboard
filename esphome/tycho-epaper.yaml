@@ -1,5 +1,7 @@
 substitutions:
   pin_refresh_button: GPIO3
+  pin_previous_button: GPIO5
+  pin_next_button: GPIO4
   pin_buzzer: GPIO45
 
   wifi_static_ip: "{{TYCHO_DISPLAY_IP}}"
@@ -8,10 +10,15 @@ substitutions:
   wifi_dns1: "{{OFFICE_DNS1}}"
   wifi_dns2: "{{OFFICE_DNS2}}"
 
-  # PR feeds served by the SprintDashboard app on spark ({{SPARK_LAN_ADDRESS}}:3033).
+  # Feeds served by the SprintDashboard app on spark ({{SPARK_LAN_ADDRESS}}:3033).
   my_prs_url: "http://{{SPARK_LAN_ADDRESS}}:3033/tycho/epaper/my-prs.txt"
   review_requests_url: "http://{{SPARK_LAN_ADDRESS}}:3033/tycho/epaper/review-requests.txt"
   claude_usage_url: "http://{{SPARK_LAN_ADDRESS}}:3033/tycho/epaper/claude-usage.txt"
+  next_meeting_url: "http://{{SPARK_LAN_ADDRESS}}:3033/tycho/epaper/next-meeting.txt"
+  meetings_url: "http://{{SPARK_LAN_ADDRESS}}:3033/tycho/epaper/meetings.txt"
+
+  # The icon of an online meeting: mdi-headset, from iconFont.
+  icon_online: "\U000F02CE"
 
   # Office timezone (Europe/Amsterdam as a POSIX TZ string) for the footer time.
   office_tz: "CET-1CEST,M3.5.0,M10.5.0/3"
@@ -94,6 +101,26 @@ globals:
     restore_value: no
     initial_value: '""'
 
+  # The row above the footer: "+x|time|online|name", or a message.
+  - id: next_meeting_text
+    type: std::string
+    restore_value: no
+    initial_value: '""'
+
+  # The meetings screen: "# <day>" and its "time|online|name" lines, twice,
+  # or a message.
+  - id: meetings_text
+    type: std::string
+    restore_value: no
+    initial_value: '"Loading..."'
+
+  # Which screen is shown: false = PRs, true = meetings. Switched by the
+  # previous and next buttons.
+  - id: show_meetings
+    type: bool
+    restore_value: no
+    initial_value: 'false'
+
   # Last fetch where all feeds answered 200: epoch (0 = never) and the
   # footer text (HH:MM today, dd-mm HH:MM otherwise).
   - id: last_success_epoch
@@ -125,7 +152,7 @@ output:
     frequency: 2441Hz
 
 script:
-  - id: reterminal_refresh_button
+  - id: beep
     mode: single
     then:
       - output.turn_on: buzzer_out
@@ -141,7 +168,23 @@ script:
           level: "0%"
       - output.turn_off: buzzer_out
       - delay: 20ms
+
+  - id: reterminal_refresh_button
+    mode: single
+    then:
+      - script.execute: beep
+      - script.wait: beep
       - script.execute: fetch_feeds
+
+  # Previous and next: there are two screens, so both go to the other one. It
+  # draws what was fetched last.
+  - id: switch_screen
+    mode: single
+    then:
+      - script.execute: beep
+      - script.wait: beep
+      - lambda: 'id(show_meetings) = !id(show_meetings);'
+      - component.update: epaper_display
 
   - id: log_room_climate
     mode: single
@@ -204,9 +247,8 @@ script:
       - script.execute: log_room_climate
       - component.update: epaper_display
 
-  # Fetches the PR feeds and the Claude usage line, then redraws. A failing
-  # feed shows its error in its own place; the footer time only moves when
-  # all three succeed.
+  # Fetches all feeds, then redraws. A failing feed shows its error in its own
+  # place; the footer time only moves when all of them succeed.
   - id: fetch_feeds
     mode: single
     then:
@@ -268,7 +310,45 @@ script:
               - lambda: |-
                   ESP_LOGW("epaper_feeds", "Claude usage feed request failed");
                   id(claude_usage_text) = "Claude usage: request failed";
-      - lambda: 'id(fetch_ok) = id(feeds_ok_count) == 3;'
+      - http_request.get:
+          url: ${next_meeting_url}
+          capture_response: true
+          max_response_buffer_size: 1024
+          on_response:
+            then:
+              - lambda: |-
+                  if (response->status_code == 200) {
+                    id(next_meeting_text) = body;
+                    id(feeds_ok_count) += 1;
+                  } else {
+                    ESP_LOGW("epaper_feeds", "Next meeting feed HTTP %u", (unsigned) response->status_code);
+                    id(next_meeting_text) = std::string("Meetings: HTTP ") + std::to_string(response->status_code);
+                  }
+          on_error:
+            then:
+              - lambda: |-
+                  ESP_LOGW("epaper_feeds", "Next meeting feed request failed");
+                  id(next_meeting_text) = "Meetings: request failed";
+      - http_request.get:
+          url: ${meetings_url}
+          capture_response: true
+          max_response_buffer_size: 16384
+          on_response:
+            then:
+              - lambda: |-
+                  if (response->status_code == 200) {
+                    id(meetings_text) = body;
+                    id(feeds_ok_count) += 1;
+                  } else {
+                    ESP_LOGW("epaper_feeds", "Meetings feed HTTP %u", (unsigned) response->status_code);
+                    id(meetings_text) = std::string("HTTP ") + std::to_string(response->status_code);
+                  }
+          on_error:
+            then:
+              - lambda: |-
+                  ESP_LOGW("epaper_feeds", "Meetings feed request failed");
+                  id(meetings_text) = "Feed request failed";
+      - lambda: 'id(fetch_ok) = id(feeds_ok_count) == 5;'
       - script.execute: refresh_epaper_display
 
 interval:
@@ -332,6 +412,40 @@ binary_sensor:
       then:
         - script.execute: reterminal_refresh_button
 
+  - platform: gpio
+    id: reterminal_previous_btn
+    pin:
+      number: ${pin_previous_button}
+      mode:
+        input: true
+        pullup: true
+      inverted: true
+    name: "reTerminal previous"
+    internal: true
+    filters:
+      - delayed_on: 80ms
+      - delayed_off: 40ms
+    on_press:
+      then:
+        - script.execute: switch_screen
+
+  - platform: gpio
+    id: reterminal_next_btn
+    pin:
+      number: ${pin_next_button}
+      mode:
+        input: true
+        pullup: true
+      inverted: true
+    name: "reTerminal next"
+    internal: true
+    filters:
+      - delayed_on: 80ms
+      - delayed_off: 40ms
+    on_press:
+      then:
+        - script.execute: switch_screen
+
 font:
   - file: "gfonts://Inter@700"
     id: myFont
@@ -341,10 +455,19 @@ font:
     id: smallFont
     size: 16
 
-  # Bold at table size, for the fetch time in the footer.
+  # Bold at table size, for the fetch time and the next meeting.
   - file: "gfonts://Inter@700"
     id: smallBoldFont
     size: 16
+
+  # Material Design Icons. Only the icons listed here are on the device.
+  - file:
+      type: web
+      url: https://raw.githubusercontent.com/Templarian/MaterialDesign-Webfont/v7.4.47/fonts/materialdesignicons-webfont.ttf
+    id: iconFont
+    size: 20
+    glyphs:
+      - "${icon_online}"
 
 spi:
   clk_pin: GPIO7
@@ -393,8 +516,11 @@ display:
       const int x_end = 788;
       const int line_h = 20;
       const int rows_top = 74;     // first row of My PRs
+      const int x_icon = 132;      // meetings: time, icon, name
+      const int x_name = 160;
       const int rows_bottom = 452; // rows end above the footer
-      const int section_gap = 28;  // one empty 20 px line + 8 px before "Review requests"
+      const int y_next = 429;      // next meeting, between the PRs and the footer
+      const int section_gap = 28;  // one empty 20 px line + 8 px before the second table
       const int section_head = 56; // "Review requests" title + column header
 
       // Number of non-empty lines in a feed.
@@ -424,10 +550,43 @@ display:
         return y + 26;
       };
 
-      // Draws up to `rows` rows of a feed (repo|col2|title per line, or a
-      // message such as "HTTP 502"). A longer feed ends with "+N more".
-      // Returns the y below the last row.
-      auto draw_rows = [&](std::string text, int y, int rows) -> int {
+      // Field n (from 0) of a line with "|" between the fields, or with
+      // `rest`, everything from field n on.
+      auto field = [&](std::string line, int n, bool rest) -> std::string {
+        size_t start = 0;
+        for (int i = 0; i < n; i++) {
+          size_t bar = line.find('|', start);
+          if (bar == std::string::npos)
+            return std::string("");
+          start = bar + 1;
+        }
+        size_t end = rest ? std::string::npos : line.find('|', start);
+        return end == std::string::npos ? line.substr(start) : line.substr(start, end - start);
+      };
+
+      // One meeting: time|online|name.
+      auto draw_meeting = [&](std::string line, int y, bool bold_time) {
+        std::string when = field(line, 0, false);
+        if (bold_time)
+          it.print(x_repo, y, id(smallBoldFont), when.c_str());
+        else
+          it.print(x_repo, y, id(smallFont), when.c_str());
+        if (field(line, 1, false) == "online")
+          it.print(x_icon, y + line_h / 2, id(iconFont), TextAlign::CENTER_LEFT, "${icon_online}");
+        it.print(x_name, y, id(smallFont), field(line, 2, true).c_str());
+      };
+
+      // One PR: repo|col2|title.
+      auto draw_pr = [&](std::string line, int y) {
+        it.print(x_repo, y, id(smallFont), field(line, 0, false).c_str());
+        it.print(x_col2, y, id(smallFont), field(line, 1, false).c_str());
+        it.print(x_title, y, id(smallFont), field(line, 2, true).c_str());
+      };
+
+      // Draws up to `rows` rows of a feed: meetings or PRs, or a message such
+      // as "HTTP 502". A longer feed ends with "+N more". Returns the y below
+      // the last row.
+      auto draw_rows = [&](std::string text, int y, int rows, bool meetings) -> int {
         int total = count_lines(text);
         if (total == 0) {
           it.print(x_repo, y, id(smallFont), "None");
@@ -446,20 +605,12 @@ display:
             line.pop_back();
           if (line.empty())
             continue;
-          size_t bar1 = line.find('|');
-          if (bar1 == std::string::npos) {
+          if (line.find('|') == std::string::npos)
             it.print(x_repo, y, id(smallFont), line.c_str());
-          } else {
-            size_t bar2 = line.find('|', bar1 + 1);
-            std::string col1 = line.substr(0, bar1);
-            std::string col2 = bar2 == std::string::npos ? line.substr(bar1 + 1)
-                                                         : line.substr(bar1 + 1, bar2 - bar1 - 1);
-            std::string title = bar2 == std::string::npos ? std::string("") : line.substr(bar2 + 1);
-            it.print(x_repo, y, id(smallFont), col1.c_str());
-            it.print(x_col2, y, id(smallFont), col2.c_str());
-            if (!title.empty())
-              it.print(x_title, y, id(smallFont), title.c_str());
-          }
+          else if (meetings)
+            draw_meeting(line, y, false);
+          else
+            draw_pr(line, y);
           y += line_h;
           drawn++;
         }
@@ -472,8 +623,37 @@ display:
         return y;
       };
 
-      // --- Top line: "My PRs" left, climate right ---
-      it.print(x_repo, 12, id(myFont), "My PRs");
+      // Splits `budget` rows between two tables; returns the rows of the first,
+      // and the second gets what is left. Both fit: all rows. Otherwise a list
+      // shorter than half keeps its length and the other gets the rest; else
+      // half each (the first gets the odd row). An empty table still takes one
+      // row for "None".
+      auto split_rows = [&](std::string first, std::string second, int budget) -> int {
+        int n1 = std::max(count_lines(first), 1);
+        int n2 = std::max(count_lines(second), 1);
+        int half = budget / 2;
+        if (n1 + n2 <= budget || n1 <= half)
+          return n1;
+        if (n2 <= half)
+          return budget - n2;
+        return budget - half;
+      };
+
+      // The meetings of one day, "# <title>" and its lines. A feed that is only
+      // a message has no title. These return the two parts.
+      auto day_title = [&](std::string day) -> std::string {
+        if (day.find("# ") != 0)
+          return std::string("Meetings");
+        return day.substr(2, day.find('\n') - 2);
+      };
+      auto day_rows = [&](std::string day) -> std::string {
+        if (day.find("# ") != 0)
+          return day;
+        size_t eol = day.find('\n');
+        return eol == std::string::npos ? std::string("") : day.substr(eol + 1);
+      };
+
+      // --- Both screens: climate at the top right, line under the title ---
       {
         std::string climate;
         if (!isnan(id(room_temperature).state)) {
@@ -492,34 +672,54 @@ display:
       }
       it.line(x_repo, 40, x_end, 40);
 
-      // --- Split the rows between the two tables ---
-      // Both fit: all rows. Otherwise a list shorter than half keeps its
-      // length and the other gets the rest; else half each (My PRs gets the
-      // odd row). An empty table still takes one row for "None".
-      std::string mine = id(my_prs_text);
-      std::string reviews = id(review_prs_text);
-      int n1 = std::max(count_lines(mine), 1);
-      int n2 = std::max(count_lines(reviews), 1);
-      int budget = (rows_bottom - rows_top - section_gap - section_head) / line_h;
-      int rows1 = n1;
-      int rows2 = n2;
-      if (n1 + n2 > budget) {
-        int half = budget / 2;
-        if (n1 <= half) {
-          rows2 = budget - n1;
-        } else if (n2 <= half) {
-          rows1 = budget - n2;
-        } else {
-          rows1 = budget - half;
-          rows2 = half;
+      if (id(show_meetings)) {
+        // --- Meetings screen: today and tomorrow ---
+        std::string today = id(meetings_text);
+        std::string tomorrow;
+        size_t cut = today.find("\n# ");
+        if (cut != std::string::npos) {
+          tomorrow = today.substr(cut + 1);
+          today = today.substr(0, cut);
+        }
+        const int day_top = 48;   // first row of today
+        const int day_head = 36;  // title and line of tomorrow
+        int day_budget = (rows_bottom - day_top - section_gap - day_head) / line_h;
+        int today_rows = split_rows(day_rows(today), day_rows(tomorrow), day_budget);
+        it.print(x_repo, 12, id(myFont), day_title(today).c_str());
+        int y = draw_rows(day_rows(today), day_top, today_rows, true);
+        if (!tomorrow.empty()) {
+          y += section_gap;
+          it.print(x_repo, y, id(myFont), day_title(tomorrow).c_str());
+          it.line(x_repo, y + 28, x_end, y + 28);
+          draw_rows(day_rows(tomorrow), y + day_head, day_budget - today_rows, true);
+        }
+      } else {
+        // --- Main screen: both PR tables ---
+        std::string mine = id(my_prs_text);
+        std::string reviews = id(review_prs_text);
+        const int y_next_line = y_next - 5;
+        int pr_budget = (y_next_line - rows_top - section_gap - section_head) / line_h;
+        int my_rows = split_rows(mine, reviews, pr_budget);
+        it.print(x_repo, 12, id(myFont), "My PRs");
+        int y = draw_rows(mine, draw_header(48, "Status"), my_rows, false);
+        y += section_gap;
+        it.print(x_repo, y, id(myFont), "Review requests");
+        draw_rows(reviews, draw_header(y + 30, "Author"), pr_budget - my_rows, false);
+
+        // --- Next meeting: "+x|time|online|name", or a message ---
+        std::string next = id(next_meeting_text);
+        if (!next.empty()) {
+          it.line(x_repo, y_next_line, x_end, y_next_line);
+          if (next.find('|') == std::string::npos) {
+            it.print(x_repo, y_next, id(smallFont), next.c_str());
+          } else {
+            draw_meeting(field(next, 1, true), y_next, true);
+            std::string others = field(next, 0, false);
+            if (!others.empty())
+              it.print(x_end, y_next, id(smallBoldFont), TextAlign::TOP_RIGHT, others.c_str());
+          }
         }
       }
-
-      // --- Tables ---
-      int y = draw_rows(mine, draw_header(48, "Status"), rows1);
-      y += section_gap;
-      it.print(x_repo, y, id(myFont), "Review requests");
-      draw_rows(reviews, draw_header(y + 30, "Author"), rows2);
 
       // --- Footer: Claude usage left (Wi-Fi warning instead when Wi-Fi is
       // down), last successful fetch right ---

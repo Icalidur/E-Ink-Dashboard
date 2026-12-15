@@ -74,14 +74,14 @@ For a display called `maria` (small letters, digits and `-`):
    line from the script to the crontab on spark. Without it the display
    always shows the data.
 4. **Firmware.** Copy `esphome/tycho-epaper.yaml` to `esphome/maria-epaper.yaml` and change the `name` and
-   `friendly_name`, `wifi_static_ip` (`{{MARIA_DISPLAY_IP}}`, with the value in `.env`), the three feed addresses, the hotspot's `ssid` and the three `!secret` names.
+   `friendly_name`, `wifi_static_ip` (`{{MARIA_DISPLAY_IP}}`, with the value in `.env`), the feed addresses, the hotspot's `ssid` and the three `!secret` names.
    Put the new secrets in `esphome/secrets.yaml` and in `secrets.yaml` on spark. Use new values: don't share
    passwords between displays.
 5. **Deploy.** Add the display to `$Displays` in `deploy/deploy.ps1`, then run `feed`. Flash a new device over USB the
    first time. After that, `firmware -Display maria` works over the network.
 
 To see it in the preview: `$env:DISPLAY_NAME = 'maria'; $env:CONFIG_FILE = 'maria-epaper.yaml'` before
-`docker compose up --build -d`. The preview knows Tycho's three feeds; other feeds have to be added there.
+`docker compose up --build -d`. The preview knows Tycho's feeds; other feeds have to be added there.
 
 Everything else, such as changing the layout and solving problems, is in
 `.claude/skills/epaper-display-update/SKILL.md`.

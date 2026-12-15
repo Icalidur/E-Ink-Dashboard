@@ -16,24 +16,31 @@ const state = {
     'my-prs': { text: '', error: null },
     'review-requests': { text: '', error: null },
     'claude-usage': { text: '', error: null },
+    'next-meeting': { text: '', error: null },
+    meetings: { text: '', error: null },
   },
   lastDrawn: null,
 };
 
-// Only Inter is bundled (from @fontsource/inter); other families fall back to it.
+// Only Inter (from @fontsource/inter) and the icons (from @mdi/font) are
+// bundled; other families fall back to Inter.
+const FONT_FILES = {
+  Inter: (weight) => `inter-latin-${weight}-normal.woff2`,
+  'Material Design Icons': () => 'materialdesignicons-webfont.woff2',
+};
 const loadedFaces = new Set();
 async function loadFonts(fonts) {
   state.fontNotes = [];
   const drawFonts = {};
   for (const [id, f] of Object.entries(fonts)) {
     let family = f.family;
-    if (family !== 'Inter') {
+    if (!Object.hasOwn(FONT_FILES, family)) {
       state.fontNotes.push(`Font "${id}" uses ${family}, which the preview doesn't have; drawn with Inter.`);
       family = 'Inter';
     }
     const key = `${family}@${f.weight}`;
     if (!loadedFaces.has(key)) {
-      const face = new FontFace(family, `url(/fonts/inter-latin-${f.weight}-normal.woff2)`, { weight: String(f.weight) });
+      const face = new FontFace(family, `url(/fonts/${FONT_FILES[family](f.weight)})`, { weight: String(f.weight) });
       document.fonts.add(await face.load());
       loadedFaces.add(key);
     }
@@ -85,6 +92,9 @@ function deviceIds() {
     my_prs_text: state.feeds['my-prs'].text,
     review_prs_text: state.feeds['review-requests'].text,
     claude_usage_text: state.feeds['claude-usage'].text,
+    next_meeting_text: state.feeds['next-meeting'].text,
+    meetings_text: state.feeds.meetings.text,
+    show_meetings: $('show-meetings').checked,
     last_success_str: $('updated').value,
     room_temperature: sensor(number($('temp'))),
     room_humidity: sensor(number($('hum'))),
@@ -145,7 +155,7 @@ function nowText() {
 function wire() {
   $('updated').value = nowText();
   $('now').addEventListener('click', () => { $('updated').value = nowText(); render(); });
-  for (const id of ['temp', 'hum', 'updated', 'wifi']) $(id).addEventListener('input', render);
+  for (const id of ['temp', 'hum', 'updated', 'wifi', 'show-meetings']) $(id).addEventListener('input', render);
   $('source').addEventListener('change', async () => { await loadFeeds(); render(); });
   $('refetch').addEventListener('click', async () => { await loadFeeds(); render(); });
   $('zoom').addEventListener('change', () => $('frame').classList.toggle('zoom-2', $('zoom').value === '2'));

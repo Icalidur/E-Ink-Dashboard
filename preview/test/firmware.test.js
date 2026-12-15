@@ -1,5 +1,6 @@
 // Runs the real display lambda from esphome/tycho-epaper.yaml and checks the
-// layout: "My PRs" + climate, two tables, row split, footer.
+// layout: "My PRs" + climate, two tables, row split, next meeting, footer, and
+// the meetings screen.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -11,13 +12,18 @@ const lambda = compileLambda(
   loadDisplayConfig(readFileSync(new URL('../../esphome/tycho-epaper.yaml', import.meta.url), 'utf8')).lambda,
 );
 
-function draw({ mine = '', reviews = '', connected = true, fetched = '14:15', usage = 'Session: 6% - Weekly: 3% - Reset @ 19:29' } = {}) {
+function draw({ mine = '', reviews = '', connected = true, fetched = '14:15', usage = 'Session: 6% - Weekly: 3% - Reset @ 19:29',
+  next = '', meetings = '', showMeetings = false } = {}) {
   const calls = [];
   const it = new Proxy({}, { get: (_, name) => (...args) => calls.push({ name, args }) });
   const ids = {
     myFont: 'myFont',
     smallFont: 'smallFont',
     smallBoldFont: 'smallBoldFont',
+    iconFont: 'iconFont',
+    next_meeting_text: next,
+    meetings_text: meetings,
+    show_meetings: showMeetings,
     my_prs_text: mine,
     review_prs_text: reviews,
     last_success_str: fetched,
@@ -81,16 +87,17 @@ test('the footer shows the fetch time bottom right and Wi-Fi only when down', ()
 
 test('two long tables split the rows and end with +N more, above the footer', () => {
   const p = draw({ mine: rows(30), reviews: rows(30, 'someone') });
-  // 14 rows: each table gets 7 (6 PRs + "+24 more")
-  assert.equal(p.filter((x) => x.text === '+24 more').length, 2);
-  for (const row of p.filter((x) => x.y !== 472)) assert.ok(row.y + 20 <= 452, `row "${row.text}" at y=${row.y} runs into the footer`);
+  // 13 rows: My PRs gets 7 (6 PRs + "+24 more"), Review requests 6
+  assert.ok(at(p, '+24 more'));
+  assert.ok(at(p, '+25 more'));
+  for (const row of p.filter((x) => x.y !== 472)) assert.ok(row.y + 20 <= 424, `row "${row.text}" at y=${row.y} runs into the next meeting`);
 });
 
 test('a short My PRs list leaves its rows to Review requests', () => {
   const p = draw({ mine: rows(2), reviews: rows(40, 'someone') });
   assert.ok(at(p, 'Title 1'), 'both My PRs rows shown');
-  // 14 - 2 = 12 rows for reviews: 11 PRs + "+29 more"
-  assert.ok(at(p, '+29 more'));
+  // 13 - 2 = 11 rows for reviews: 10 PRs + "+30 more"
+  assert.ok(at(p, '+30 more'));
   assert.equal(p.filter((x) => /^\+\d+ more$/.test(x.text)).length, 1);
 });
 
@@ -115,4 +122,74 @@ test('the Wi-Fi warning replaces the Claude usage when Wi-Fi is down', () => {
   const p = draw({ mine: rows(1), connected: false });
   assert.equal(at(p, 'Session: 6% - Weekly: 3% - Reset @ 19:29'), undefined);
   assert.ok(at(p, 'WiFi: not connected'));
+});
+
+const ICON = '\u{F02CE}'; // headset
+
+test('the next meeting is above the Claude usage, with +x above the fetch time', () => {
+  const p = draw({ mine: rows(1), next: '+2|13:00 - 14:00|online|Sprint review | part 2' });
+  assert.deepEqual(at(p, '13:00 - 14:00'), { x: 12, y: 429, font: 'smallBoldFont', align: null, text: '13:00 - 14:00' });
+  assert.deepEqual(at(p, ICON), { x: 132, y: 439, font: 'iconFont', align: 'CENTER_LEFT', text: ICON });
+  assert.deepEqual(at(p, 'Sprint review | part 2'), { x: 160, y: 429, font: 'smallFont', align: null, text: 'Sprint review | part 2' });
+  assert.deepEqual(at(p, '+2'), { x: 788, y: 429, font: 'smallBoldFont', align: 'TOP_RIGHT', text: '+2' });
+});
+
+test('the last meeting of the day has no number, and a meeting that is not online no icon', () => {
+  const p = draw({ mine: rows(1), next: '|13:00 - 14:00||Private' });
+  assert.ok(at(p, 'Private'));
+  assert.equal(at(p, ICON), undefined);
+  assert.deepEqual(p.filter((x) => x.y === 429).map((x) => x.text), ['13:00 - 14:00', 'Private']);
+});
+
+test('a message instead of a next meeting is printed across the row; nothing when away', () => {
+  const p = draw({ mine: rows(1), next: 'No upcoming meetings' });
+  assert.deepEqual([at(p, 'No upcoming meetings').x, at(p, 'No upcoming meetings').y], [12, 429]);
+  assert.deepEqual(draw({ mine: rows(1), next: '' }).filter((x) => x.y === 429), []);
+});
+
+const TWO_DAYS = [
+  '# Today - Tue 15 Dec', 'All day||Release day', '09:00 - 09:15|online|Daily standup',
+  '# Tomorrow - Wed 16 Dec', '13:00 - 15:00||Planning',
+].join('\n');
+
+test('the meetings screen shows both days instead of the PRs and the next meeting', () => {
+  const p = draw({ mine: rows(3), reviews: rows(3), next: '+2|13:00 - 14:00||Next one', meetings: TWO_DAYS, showMeetings: true });
+  assert.deepEqual(at(p, 'Today - Tue 15 Dec'), { x: 12, y: 12, font: 'myFont', align: null, text: 'Today - Tue 15 Dec' });
+  assert.deepEqual([at(p, 'All day'), at(p, 'Release day')].map((c) => [c.x, c.y]), [[12, 48], [160, 48]]);
+  assert.deepEqual([at(p, '09:00 - 09:15'), at(p, ICON), at(p, 'Daily standup')].map((c) => [c.x, c.y]), [[12, 68], [132, 78], [160, 68]]);
+  // last row ends at y=88, then the gap of 28
+  assert.deepEqual([at(p, 'Tomorrow - Wed 16 Dec').y, at(p, 'Planning').y], [116, 152]);
+  assert.equal(p.filter((x) => x.text === ICON).length, 1);
+  for (const gone of ['My PRs', 'Review requests', 'Title 0', 'Next one', '+2']) assert.equal(at(p, gone), undefined, gone);
+});
+
+test('climate, Claude usage and fetch time are on the meetings screen too', () => {
+  const footer = (p) => p.filter((x) => x.y === 472 || x.align === 'TOP_RIGHT');
+  const p = footer(draw({ meetings: TWO_DAYS, showMeetings: true }));
+  assert.equal(p.length, 3);
+  assert.deepEqual(p, footer(draw({})));
+  assert.ok(at(draw({ meetings: TWO_DAYS, showMeetings: true, connected: false }), 'WiFi: not connected'));
+});
+
+test('a day without meetings shows None', () => {
+  const p = draw({ meetings: '# Today - Tue 15 Dec\n# Tomorrow - Wed 16 Dec', showMeetings: true });
+  assert.deepEqual(p.filter((x) => x.text === 'None').map((x) => x.y), [48, 132]);
+});
+
+test('without days, the meetings screen shows the message, or None when away', () => {
+  for (const [meetings, shown] of [['No update since 14:05', 'No update since 14:05'], ['HTTP 502', 'HTTP 502'], ['', 'None']]) {
+    const p = draw({ meetings, showMeetings: true });
+    assert.equal(at(p, 'Meetings').y, 12);
+    assert.equal(at(p, shown).y, 48);
+    assert.equal(p.filter((x) => x.align === null).length, 2);
+  }
+});
+
+test('two busy days stay above the footer and say how many are left out', () => {
+  const day = (title) => [title, ...Array.from({ length: 20 }, (_, i) => `09:00 - 09:15|online|${title} ${i}`)].join('\n');
+  const p = draw({ meetings: `${day('# Today')}\n${day('# Tomorrow')}`, showMeetings: true });
+  // 17 rows: today 9 (8 + "+12 more"), tomorrow 8 (7 + "+13 more")
+  assert.ok(at(p, '+12 more'));
+  assert.ok(at(p, '+13 more'));
+  for (const row of p.filter((x) => x.y !== 472 && x.font !== 'iconFont')) assert.ok(row.y + 20 <= 452, `${row.text} at y=${row.y}`);
 });

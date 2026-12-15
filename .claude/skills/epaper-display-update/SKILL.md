@@ -1,13 +1,13 @@
 ---
 name: epaper-display-update
-description: How to change what the office e-paper display (EpaperOffice1, the 7.5" ESP32-S3 reTerminal screen at the office) shows, and how to roll the change out. It covers the ClaudeUsageScreen tray app that gathers the data and pushes it to spark, the feeds on the sprintdashboard (spark, port 3033: /tycho/epaper/my-prs.txt, /tycho/epaper/review-requests.txt, /tycho/epaper/claude-usage.txt), whose PRs and review requests it lists, the Claude usage line, the columns and wording, and the ESPHome firmware (layout, fonts, refresh schedule, header, temperature). Use this whenever someone wants to change, fix, restyle or redeploy the epaper/e-paper/office display, make it show someone else's PRs, change the PR list on the office screen, edit tycho-epaper.yaml or the sprintdashboard, or asks why the display shows something wrong or stale, even if they only say "the screen in the office" or "the PR display".
+description: How to change what the office e-paper display (EpaperOffice1, the 7.5" ESP32-S3 reTerminal screen at the office) shows, and how to roll the change out. It covers the ClaudeUsageScreen tray app that gathers the data and pushes it to spark, the feeds on the sprintdashboard (spark, port 3033: /tycho/epaper/my-prs.txt, /tycho/epaper/review-requests.txt, /tycho/epaper/claude-usage.txt, /tycho/epaper/next-meeting.txt, /tycho/epaper/meetings.txt), the meetings it shows, whose PRs and review requests it lists, the Claude usage line, the columns and wording, and the ESPHome firmware (layout, fonts, refresh schedule, header, temperature). Use this whenever someone wants to change, fix, restyle or redeploy the epaper/e-paper/office display, make it show someone else's PRs, change the PR list on the office screen, edit tycho-epaper.yaml or the sprintdashboard, or asks why the display shows something wrong or stale, even if they only say "the screen in the office" or "the PR display".
 ---
 
 # Updating the office e-paper display
 
 This skill is about Tycho's display, the only one so far. The setup is ready for more: each display has a name, with its own data folder, addresses, `<name>-epaper.js`, `<name>-presence.sh` and firmware file. How to add one is in `README.md`, under "Adding a display".
 
-The display shows two tables for one person (`epaperLogin` in the tray app's settings, Tycho): **My PRs** (open PRs plus PRs merged today) and **Review requests** (open PRs where their review is requested, directly or through a team). The top line has "My PRs" on the left and the office temperature and humidity on the right. The bottom line shows your Claude usage on the left (`Session: 6% - Weekly: 3% - Reset @ 19:29`) and the time of the last successful fetch on the right. All text is in English. Three separate pieces make that happen, and most changes touch only one of them:
+The display shows two tables for one person (`epaperLogin` in the tray app's settings, Tycho): **My PRs** (open PRs plus PRs merged today) and **Review requests** (open PRs where their review is requested, directly or through a team). The top line has "My PRs" on the left and the office temperature and humidity on the right. The bottom line shows your Claude usage on the left (`Session: 6% - Weekly: 3% - Reset @ 19:29`) and the time of the last successful fetch on the right. Above it is the **next meeting**: time, a headset icon when it's online, the name, and `+x` for the other meetings still to come that day. The previous and next buttons switch to a second screen with all **meetings of today and tomorrow**, and back. All text is in English. Three separate pieces make that happen, and most changes touch only one of them:
 
 ```
 ClaudeUsageScreen  (tray app on Tycho's PC, C#)
@@ -20,10 +20,12 @@ sprintdashboard  (Node/Express, Docker container on spark, port 3033; no logins)
    │  GET /tycho/epaper/my-prs.txt           → repo|status|title per line
    │  GET /tycho/epaper/review-requests.txt  → repo|author|title per line
    │  GET /tycho/epaper/claude-usage.txt     → one footer line
+   │  GET /tycho/epaper/next-meeting.txt     → +x|time|online|name, one line
+   │  GET /tycho/epaper/meetings.txt         → "# day", then time|online|name per line
    ▼
 ESP32-S3 e-paper "epaperoffice1"  (ESPHome firmware, static IP $TYCHO_DISPLAY_IP)
-   fetches all three feeds every minute, on boot, and when its button is pressed,
-   then draws both tables on a Waveshare 7.5" v2 panel
+   fetches all feeds every minute, on boot, and when its refresh button is pressed,
+   then draws the main or the meetings screen on a Waveshare 7.5" v2 panel
 ```
 
 > **History:** on 2026-12-14 the single Dutch table fed by `/epaper.txt` was replaced by the two tables, the usage line and the 5-minute refresh. `/epaper.txt` was removed the same day and now answers 404. Backups from that rollout are in `$SPARK_BACKUP_DIR` and `$SPARK_DASHBOARD_DIR/*.bak-20261214-*` on spark.
@@ -34,6 +36,7 @@ Decide first which piece the change belongs in:
 |---|---|---|
 | Whose PRs are shown | `github.epaperLogin` in `%APPDATA%\ClaudeUsageScreen\settings.json` on Tycho's PC | exit the tray app, edit, start it again |
 | Which PRs (filters, merged-today, review requests, repos), or a new source | `Services/Gather/` in the ClaudeUsageScreen repo | build and install the app |
+| Which meeting is next, the `+x`, meeting times and day titles | `meetings.js` in `sprintdashboard/` | rebuild container |
 | Sort order, status labels, truncation, repo name shortening, "out of date" texts | `tycho-epaper.js` (formatting), `feeds.js` and `sources.js` in `sprintdashboard/` | rebuild container |
 | Layout, column positions, fonts, titles, empty-table text, footer time, temperature offset, refresh schedule, row split between the tables | ESPHome `tycho-epaper.yaml` | compile + OTA flash the device |
 | A new column or a new table | both: add or extend a feed, then parse/draw it in the firmware | container first, then firmware |
@@ -96,15 +99,15 @@ The manual steps below are what the script automates. Use them when the script c
 
 Start it with `cd preview; docker compose up --build -d` and open http://localhost:8080. It only listens on 127.0.0.1, because YAML errors can echo config lines that hold passwords. Stop it with `docker compose down`. Run its tests with `cd preview; npm test`.
 
-How it works: the server (`server.js`) reads `esphome/` read-only and polls it every 500 ms. File events don't cross Docker Desktop mounts on Windows, hence the polling. `public/translate.js` turns the C++ lambda into JavaScript. `public/render.js` draws it on an 800×480 canvas with ESPHome's `it` API and alignment, then makes every pixel pure black or white. Fonts: only Inter (400/700, from `@fontsource/inter`) is bundled.
+How it works: the server (`server.js`) reads `esphome/` read-only and polls it every 500 ms. File events don't cross Docker Desktop mounts on Windows, hence the polling. `public/translate.js` turns the C++ lambda into JavaScript. `public/render.js` draws it on an 800×480 canvas with ESPHome's `it` API and alignment, then makes every pixel pure black or white. Fonts: only Inter (400/700, from `@fontsource/inter`) and the icons (`@mdi/font`) are bundled.
 
 - **Feed source** (dropdown):
-  - sample files `preview/samples/my-prs.txt`, `review-requests.txt` and `claude-usage.txt`, which also redraw on save
+  - the sample files in `preview/samples/`, one per feed, which also redraw on save
   - local sprintdashboard at `localhost:3033` (how to start it with data: `preview/README.md`)
   - live spark at `$SPARK_ADDRESS:3033`, over the VPN
 
   A failing feed shows what the device would show (`HTTP <code>`, `Feed request failed`), with the reason under the dropdown.
-- **Device values:** temperature, humidity (empty means a failed read, so `isnan`/`has_state()` behave as on the device), "last updated" text, and Wi-Fi on/off.
+- **Device values:** temperature, humidity (empty means a failed read, so `isnan`/`has_state()` behave as on the device), "last updated" text, and Wi-Fi on/off, and which of the two screens is shown.
 - **C++ lambdas:** `auto f = [&](int a, std::string b) -> int { ... };` works, with parameters passed by value and a `[&]` capture. Other captures are an error. A lambda returning an integer type truncates what it returns.
 - **C++ rules it keeps:**
   - integer variables, integer division and `(int)`/`static_cast<int>` truncate
@@ -120,7 +123,7 @@ How it works: the server (`server.js`) reads `esphome/` read-only and polls it e
   - unknown printf conversions
   - `id()` names the preview doesn't provide
 
-  Provided ids: the fonts, `my_prs_text`, `review_prs_text`, `claude_usage_text`, `last_success_str` (the "Last successful fetch" input, already formatted as the device would), `room_temperature`, `room_humidity`. If a lambda change needs another `id()` or C++ feature, extend `deviceIds()` in `public/app.js` or the rewrites in `translate.js`, and add a test first.
+  Provided ids: the fonts, `my_prs_text`, `review_prs_text`, `claude_usage_text`, `next_meeting_text`, `meetings_text`, `show_meetings`, `last_success_str` (the "Last successful fetch" input, already formatted as the device would), `room_temperature`, `room_humidity`. If a lambda change needs another `id()` or C++ feature, extend `deviceIds()` in `public/app.js` or the rewrites in `translate.js`, and add a test first.
 
 Known limits. Check these on the real panel after flashing:
 - Not pixel-exact: browser font rendering differs slightly from ESPHome's.
@@ -146,8 +149,9 @@ The design and plan are in `docs/superpowers/specs/2026-12-14-epaper-preview-des
 | `my-prs.json` | `is:pr author:<epaperLogin>`: open, plus merged today |
 | `review-requests.json` | `is:pr is:open archived:false review-requested:<epaperLogin>`. Includes requests to a team the person is in. GitHub drops a request as soon as the person submits *any* review, and it comes back when the author asks again. |
 | `claude-usage.json` | the Claude usage the widget shows |
+| `meetings.json` | `meetings`: `{ start, end, name, online, allDay }` per meeting of today and tomorrow |
 
-The PR files are `{ fetchedAt, data }`, with only the fields the display shows. A failed run pushes nothing, so the last good file stays. How to add a source: see "Adding a source" in the README of the ClaudeUsageScreen repo.
+The PR and meeting files are `{ fetchedAt, data }`, with only the fields the display shows. A failed run pushes nothing, so the last good file stays. How to add a source: see "Adding a source" in the README of the ClaudeUsageScreen repo.
 
 ### The sprintdashboard
 
@@ -158,6 +162,7 @@ Location on spark: `$SPARK_DASHBOARD_DIR`
 | `server.js`, `app.js` | start-up, and the routes (Express, ESM, Node 20) |
 | `sources.js` | reads the data files and decides if they are out of date |
 | `tycho-epaper.js` | Tycho's display: which feeds it has and how they look |
+| `meetings.js` | the two meeting feeds |
 | `feeds.js` | shared by all displays: serving feeds, the at-desk rule, hidden PRs |
 | `docker-compose.yml` | container `sprintdashboard`, port 3033, env vars |
 | `data/tycho/*.json` | the files above, plus `presence.json` (at-desk check) |
@@ -166,7 +171,7 @@ Location on spark: `$SPARK_DASHBOARD_DIR`
 
 ### How the feeds are built
 
-- There are only the three feeds under `/tycho/epaper/`. Every data file is in `data/tycho/` (the `name` in `tycho-epaper.js`). Any other address answers 404. The web page with PRs was removed on 2026-12-15.
+- There are only the five feeds under `/tycho/epaper/`. Every data file is in `data/tycho/` (the `name` in `tycho-epaper.js`). Any other address answers 404. The web page with PRs was removed on 2026-12-15.
 - The dashboard makes no calls to GitHub and has no logins. Every request reads the files again.
 - **Out of date:** when `fetchedAt` is more than 10 minutes old, the table shows `No update since 14:05` (with the date if it was another day) and the footer `Claude usage: no update since 14:05`. A missing or broken file gives `No data yet`, `Claude usage: unavailable`.
 - The feeds are formatted by `tycho-epaper.js`, which has tests (`npm test` in `sprintdashboard/`):
@@ -180,7 +185,11 @@ Location on spark: `$SPARK_DASHBOARD_DIR`
   - `author` is the **first name** from the author's GitHub profile (`Alex Demo` → `Alex`, from `author { ... on User { name } }` in the search query). When the profile has no name, it's the login. That's the case for many people, and for GitHub apps. Truncated to 13 characters. `title` is truncated to 60. Both use `…`.
   - the feeds always answer 200: the device prints a line without `|` across the table, but shows only the number of any other status
 - `/tycho/epaper/claude-usage.txt` reads `data/tycho/claude-usage.json` (`/data/tycho/` in the container) on every request. The tray app pushes that file. `formatClaudeUsage()` in `tycho-epaper.js` turns it into `Session: <sessionPct>% - Weekly: <weeklyPct>% - Reset @ <HH:MM>`: percentages are rounded, and the reset time is `sessionResetsAt` in Europe/Amsterdam time, because the container runs in UTC. It sends `Claude usage: unavailable` when the file is missing or unreadable, `status` isn't `"ok"`, or a field is missing. The deploy script never touches `data/`.
-- **At-desk check:** when nobody is at Tycho's desk, `/tycho/epaper/my-prs.txt` and `/tycho/epaper/review-requests.txt` send an empty body, so the tables show "None". `/tycho/epaper/claude-usage.txt` then sends `404 - Tycho not found` (`AWAY_TEXT` in `tycho-epaper.js`).
+- **Meetings** (`meetings.js`), both from `meetings.json`, all in office time:
+  - `/tycho/epaper/next-meeting.txt`: `+x|time|online|name`. The next meeting of today or tomorrow, until 10 minutes after its start. `+x` counts the others still to come on that meeting's day, and is empty when there are none. All-day items are left out. With nothing left: `No upcoming meetings`. Other messages start with `Meetings: `.
+  - `/tycho/epaper/meetings.txt`: `# Today - Tue 15 Dec`, its meetings as `time|online|name`, and the same for tomorrow. All-day items first. A message such as `No update since 14:05` has no `#` title; the display then titles it "Meetings".
+  - `online` is the word `online` or empty. The name is last, so it may contain `|`. It's cut at 60 characters.
+- **At-desk check:** when nobody is at Tycho's desk, `/tycho/epaper/my-prs.txt` and `/tycho/epaper/review-requests.txt` send an empty body, so the tables show "None". The meeting feeds are empty too. `/tycho/epaper/claude-usage.txt` then sends `404 - Tycho not found` (`AWAY_TEXT` in `tycho-epaper.js`).
   - `tycho-presence.sh` runs on the spark **host**, not in the container, from `$SPARK_USER`'s crontab every 2 minutes: `*/2 * * * * sh $SPARK_DASHBOARD_DIR/tycho-presence.sh # tycho-presence`, with the path written out. The crontab also holds lines of others (`$OTHER_CRON_JOBS`); leave those alone. The checking itself is in `presence.sh`, shared by all displays.
   - It probes the desk's network adapter by MAC `$TYCHO_DESK_MAC`. That's the Realtek **USB** adapter on the dock, so it means "someone is at the desk", not necessarily Tycho's laptop. Windows drops ping, but the ARP reply still confirms the address: `REACHABLE` 6 s after the probe means present; `FAILED` or no entry means away.
   - It tries the last known IP first (`data/tycho/presence.last-ip`). If that misses, it probes the whole office network (`$OFFICE_SUBNET.1` to `.254`) once, in about 7 s. The result goes to `data/tycho/presence.json` (`atDesk`, `ip`, `mac`, `checkedAt`).
@@ -231,12 +240,12 @@ The device fetches every minute, so a feed change shows within a minute. To see 
 - UTF-8 plain text, `\n` between lines (a trailing `\r` is stripped). An empty body means an empty table ("None").
 - A line containing `|` is split into at most 3 fields: `col1|col2|title`. Everything after the second `|` stays in the title.
 - A line without `|` is printed as a full-width message
-- The device buffers at most **16 KB** per feed. Both tables share **14 rows**: if both lists fit, every row is drawn. Otherwise a list shorter than half keeps its length and the other gets the rest; else each gets half, and My PRs gets the odd row. A cut-off table ends with `+N more`. The server's sort order decides which PRs get the rows.
+- The device buffers at most **16 KB** per feed. Both PR tables share **13 rows** (the two days on the meetings screen share 17): if both lists fit, every row is drawn. Otherwise a list shorter than half keeps its length and the other gets the rest; else each gets half, and My PRs gets the odd row. A cut-off table ends with `+N more`. The server's sort order decides which PRs get the rows.
 - Column widths are small: repo 120 px, status/author 120 px, title about 536 px at Inter 16 px. That's why the server truncates. Long strings overlap the next column.
 
 ## Part 2: the firmware (ESPHome)
 
-- Device: Seeed reTerminal E-series style board, ESP32-S3 (`esp32-s3-devkitc-1`, esp-idf), Waveshare 7.5" V2 panel (800×480, black/white), driven as model `7.50inV2p`, SHT4x temperature/humidity sensor on I2C 0x44, refresh button on GPIO3, buzzer on GPIO45.
+- Device: Seeed reTerminal E-series style board, ESP32-S3 (`esp32-s3-devkitc-1`, esp-idf), Waveshare 7.5" V2 panel (800×480, black/white), driven as model `7.50inV2p`, SHT4x temperature/humidity sensor on I2C 0x44, refresh button on GPIO3, previous on GPIO5, next on GPIO4, buzzer on GPIO45.
 - Name: `epaperoffice1`, static IP `$TYCHO_DISPLAY_IP`, gateway `$OFFICE_GATEWAY`.
 - Config: `tycho-epaper.yaml` inside the `esphome` container at `/config/`, which is `$SPARK_ESPHOME_DIR` on the host. Wi-Fi credentials, the API key, the OTA password and the hotspot password are in `secrets.yaml` next to it. The folder is **owned by root**. `$SPARK_USER` can overwrite `tycho-epaper.yaml` in place, but can't create, move or delete files there. That's why `deploy.ps1` validates a copy in `/tmp` inside the container.
 - ESPHome dashboard (container `esphome`, version 2026.3.x) runs on spark. Home Assistant (`homeassistant` container, `$HOME_ASSISTANT_URL`) talks to the device over the ESPHome native API for the temperature sensor.
@@ -245,20 +254,23 @@ The device fetches every minute, so a feed change shows within a minute. To see 
 
 ### What's in the YAML (map of the parts you'd edit)
 
-- `substitutions:` pins, network settings, `my_prs_url`, `review_requests_url` and `claude_usage_url` (the three feeds on `http://{{SPARK_LAN_ADDRESS}}:3033/tycho/epaper/`)
+- `substitutions:` pins, network settings, and one `…_url` per feed (on `http://{{SPARK_LAN_ADDRESS}}:3033/tycho/epaper/`)
 - `time:` two clocks, `sntp` (`network_time`) and `homeassistant` (`ha_time`), **both with `timezone: Europe/Amsterdam`**. A clock without a timezone gets the compile machine's timezone (spark: UTC). That global timezone can still change at runtime: the display asks one connected API client for the time, and takes over that client's timezone. Home Assistant sends Europe/Amsterdam, but an `esphome logs` session from the `esphome` container (UTC) sends `UTC0`. So the footer time doesn't use the global timezone: `refresh_epaper_display` formats it with its own `office_tz` substitution (`CET-1CEST,M3.5.0,M10.5.0/3`) through `parse_posix_tz` and `epoch_to_local_tm`. The SNTP clock has `on_time` `minutes: /1`, which sets the refresh schedule: every minute. History on 2026-12-14: every 15 minutes, then every 5, then every minute once the panel had partial refresh.
 - `display:` `model: 7.50inV2p` is the **partial-refresh** driver for this panel, with `full_update_every: 15`. Each redraw quietly updates only changed pixels, and every 15th redraw is a full (flashing) refresh that clears ghosting. Boot and button presses count as redraws too. The old model `7.50inv2` only does full refreshes, and ESPHome refuses `full_update_every` for it. With that model, refreshing every minute would wear the panel. Someone switched the model directly on spark at 15:25 (via the ESPHome dashboard, `full_update_every: 8`), and it was synced into the repo afterwards. If the screen goes blank or garbled after a driver change, flash the previous config back.
-- `globals:` `my_prs_text`, `review_prs_text` and `claude_usage_text` (the feed bodies), `last_success_epoch` and `last_success_str` (the footer time), plus `fetch_ok` and `feeds_ok_count` (bookkeeping).
-- `script: fetch_feeds`: GETs the three feeds one after the other (16384 bytes for the PR feeds, 1024 for the usage line). A 200 stores the body. A non-200 stores `HTTP <code>`, and a failed request stores `Feed request failed`, so the error appears in that table. A failing usage fetch shows `Claude usage: HTTP <code>` or `Claude usage: request failed` in the footer. When all three answered 200 it sets `fetch_ok`, then runs `refresh_epaper_display`. Boot, the 1-minute timer and the button all run it.
+- `globals:` `my_prs_text`, `review_prs_text`, `claude_usage_text`, `next_meeting_text` and `meetings_text` (the feed bodies), `show_meetings` (which screen; false after a restart), `last_success_epoch` and `last_success_str` (the footer time), plus `fetch_ok` and `feeds_ok_count` (bookkeeping).
+- `script: fetch_feeds`: GETs the five feeds one after the other (16384 bytes for the PR and meetings feeds, 1024 for the one-line feeds). A 200 stores the body. A non-200 stores `HTTP <code>`, and a failed request stores `Feed request failed`, so the error appears in that table. A failing usage fetch shows `Claude usage: HTTP <code>` or `Claude usage: request failed` in the footer. When all five answered 200 it sets `fetch_ok`, then runs `refresh_epaper_display`. Boot, the 1-minute timer and the refresh button all run it.
+- `script: switch_screen`: run by the previous and next buttons. Beeps, flips `show_meetings` and redraws, without fetching.
 - `script: refresh_epaper_display`: waits up to 10 s for a valid clock, then turns `fetch_ok` into `last_success_epoch`. Taking the time after the wait means a fetch right after boot still gets a real time. It then builds `last_success_str`: `HH:MM` if that fetch was today, otherwise `dd-mm HH:MM`. Finally it reads the sensor and redraws the screen.
 - `sensor: sht4x`: temperature `filters: offset: -1.3`. Calibration happens here, and Home Assistant and the temperature page apply their own extra offsets on top.
-- `font:` `myFont` = Inter 700 at 22 px (titles and climate), `smallFont` = Inter 400 at 16 px (tables and usage line), `smallBoldFont` = Inter 700 at 16 px (the footer time). Fonts are downloaded from Google Fonts at compile time. A glyph that isn't in the font (some emoji) renders as nothing.
-- `display: lambda:` the C++ drawing code. It uses three helper C++ lambdas (`count_lines`, `draw_header`, `draw_rows`) with parameters passed by value, because the preview can't run references or pointers.
+- `font:` `myFont` = Inter 700 at 22 px (titles and climate), `smallFont` = Inter 400 at 16 px (tables and usage line), `smallBoldFont` = Inter 700 at 16 px (the footer time and the next meeting), `iconFont` = Material Design Icons at 20 px. Only the icons in its `glyphs` list are on the device; the code of the online icon is the `icon_online` substitution. Fonts are downloaded from Google Fonts at compile time. A glyph that isn't in the font (some emoji) renders as nothing.
+- `display: lambda:` the C++ drawing code. It uses helper C++ lambdas (`draw_rows`, `split_rows`, `draw_meeting` and so on) with parameters passed by value, because the preview can't run references or pointers.
   - top line: "My PRs" (bold) at (12,12), `xx.x°C   yy%` aligned right at x=788, and a line at y=40
   - My PRs header `Repo / Status / PR title` at y=48, rows from y=74, 20 px apart. Columns: `x_repo=12`, `x_col2=132`, `x_title=252`, `x_end=788`.
   - one empty line plus 8 px (`section_gap = 28`), then "Review requests" (bold), header `Repo / Author / PR title` 30 px below it, rows 26 px below the header
-  - rows split as described in the feed contract (budget 14). `None` for an empty table, `+N more` when cut off.
-  - footer at y=472, bottom-aligned: `claude_usage_text` on the left (replaced by `WiFi: not connected` when Wi-Fi is down), and `last_success_str` on the right in `smallBoldFont`
+  - rows split as described in the feed contract (budget 13). `None` for an empty table, `+N more` when cut off.
+  - next meeting at y=429 with a line above it: time (bold) at x=12, icon at x=132, name at x=160, `+x` aligned right at x=788
+  - meetings screen: the title of today in place of "My PRs", rows from y=48; tomorrow's title 28 px below the last row. Same columns as the next meeting.
+  - on both screens: climate top right, and the footer at y=472, bottom-aligned: `claude_usage_text` on the left (replaced by `WiFi: not connected` when Wi-Fi is down), and `last_success_str` on the right in `smallBoldFont`
 - The layout is covered by `preview/test/firmware.test.js`, which runs the real lambda from the YAML. Change the tests together with the layout.
 
 ### Flash a firmware change (OTA over the network)

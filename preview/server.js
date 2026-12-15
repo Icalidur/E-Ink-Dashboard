@@ -3,7 +3,7 @@
 // (as the device would see them) and change events when files are saved.
 import http from 'node:http';
 import { readFile, stat } from 'node:fs/promises';
-import { watchFile, unwatchFile } from 'node:fs';
+import { existsSync, watchFile, unwatchFile } from 'node:fs';
 import { join, resolve, sep, extname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadDisplayConfig } from './lib/config.js';
@@ -12,7 +12,7 @@ const HERE = fileURLToPath(new URL('.', import.meta.url));
 const DEVICE_BUFFER_BYTES = 16384; // max_response_buffer_size in the firmware
 const FEED_TIMEOUT_MS = 5000;
 const FEED_FAILED = 'Feed request failed'; // what the firmware shows when a fetch fails
-export const FEED_NAMES = ['my-prs', 'review-requests', 'claude-usage'];
+export const FEED_NAMES = ['my-prs', 'review-requests', 'claude-usage', 'next-meeting', 'meetings'];
 
 const TYPES = {
   '.html': 'text/html; charset=utf-8',
@@ -27,7 +27,10 @@ export function createPreviewServer({
   configFile = 'tycho-epaper.yaml',
   feeds, // { 'my-prs': { sample, local, spark }, 'review-requests': {...} }
   publicDir = join(HERE, 'public'),
-  fontsDir = join(HERE, 'node_modules', '@fontsource', 'inter', 'files'),
+  fontsDirs = [
+    join(HERE, 'node_modules', '@fontsource', 'inter', 'files'),
+    join(HERE, 'node_modules', '@mdi', 'font', 'fonts'),
+  ],
   pollMs = 500,
 }) {
   const yamlPath = join(configDir, configFile);
@@ -56,7 +59,7 @@ export function createPreviewServer({
         return await sendFeed(res, url.searchParams.get('source'), feed);
       }
       if (url.pathname === '/api/events') return openEvents(req, res, clients);
-      if (url.pathname.startsWith('/fonts/')) return await sendFont(res, fontsDir, url.pathname.slice('/fonts/'.length));
+      if (url.pathname.startsWith('/fonts/')) return await sendFont(res, fontsDirs, url.pathname.slice('/fonts/'.length));
       return await sendStatic(res, publicDir, url.pathname);
     } catch (err) {
       sendJson(res, 500, { error: err.message });
@@ -94,7 +97,7 @@ async function sendDisplay(res, yamlPath) {
 }
 
 // Returns { text, error }: text is exactly what the firmware would put in
-// my_prs_text / review_prs_text for this response, so the preview shows
+// my_prs_text, meetings_text and so on for this response, so the preview shows
 // what the panel shows.
 async function sendFeed(res, source, feed) {
   if (source === 'sample') {
@@ -138,9 +141,10 @@ function openEvents(req, res, clients) {
   });
 }
 
-async function sendFont(res, fontsDir, name) {
+async function sendFont(res, fontsDirs, name) {
   if (!/^[\w.-]+\.woff2?$/.test(name)) return notFound(res);
-  return sendFile(res, join(fontsDir, name));
+  const dir = fontsDirs.find((d) => existsSync(join(d, name)));
+  return dir ? sendFile(res, join(dir, name)) : notFound(res);
 }
 
 async function sendStatic(res, publicDir, pathname) {

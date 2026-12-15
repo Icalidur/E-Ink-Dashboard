@@ -59,6 +59,7 @@ function readFonts(fontSection) {
 }
 
 // "gfonts://Inter@700" or { type: gfonts, family: Inter, weight: 700 }.
+// { type: web, url: .../materialdesignicons-webfont.ttf } is the icon font.
 // Anything else (a local .ttf) has no family the browser knows.
 function parseFontFile(file) {
   if (typeof file === 'string') {
@@ -68,6 +69,9 @@ function parseFontFile(file) {
   }
   if (file && file.type === 'gfonts') {
     return { family: String(file.family), weight: parseWeight(file.weight) };
+  }
+  if (file && file.type === 'web' && /\/materialdesignicons-webfont\.ttf$/.test(file.url)) {
+    return { family: 'Material Design Icons', weight: 400 };
   }
   return { family: 'sans-serif', weight: 400 };
 }

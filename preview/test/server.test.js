@@ -103,6 +103,13 @@ test('the bundled Inter font is served', async () => {
   await res.arrayBuffer();
 });
 
+test('the bundled icon font is served', async () => {
+  const res = await fetch(`${base}/fonts/materialdesignicons-webfont.woff2`);
+  assert.equal(res.status, 200);
+  await res.arrayBuffer();
+  assert.equal((await fetch(`${base}/fonts/nope.woff2`)).status, 404);
+});
+
 test('saving the YAML sends a change event', async () => {
   const controller = new AbortController();
   const res = await fetch(`${base}/api/events`, { signal: controller.signal });

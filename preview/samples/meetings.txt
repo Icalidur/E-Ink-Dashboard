@@ -1,0 +1,9 @@
+# Today - Tue 15 Dec
+All day||Release day
+09:00 - 09:15|online|Daily standup
+13:00 - 14:00|online|Sprint review
+14:30 - 15:00||Private
+16:00 - 16:30|online|Design sync
+# Tomorrow - Wed 16 Dec
+09:00 - 09:15|online|Daily standup
+13:00 - 15:00||Planning workshop

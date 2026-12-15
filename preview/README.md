@@ -19,17 +19,16 @@ Without Docker: `npm install` then `npm start` (needs Node 20+).
 
 - Edit `esphome/tycho-epaper.yaml` (the `display:` lambda, fonts) and save:
   the page redraws within about a second.
-- **PR feeds**: the screen draws two feeds, *My PRs* and *Review requests*.
-  The source picks where both come from:
-  - *Sample files*: `preview/samples/my-prs.txt`,
-    `preview/samples/review-requests.txt` and `preview/samples/claude-usage.txt`
-    (the footer line), which also redraw on save.
+- **Feeds**: the source picks where all of them come from:
+  - *Sample files*: `preview/samples/<feed>.txt`, which also redraw on save.
   - *Local sprintdashboard*: `http://localhost:3033/tycho/epaper/<feed>.txt`, for
     testing feed changes before they go to spark.
   - *Live on spark*: the real feeds. Needs `SPARK_ADDRESS` in `../.env`, see
     `../.env.example`.
   If a feed fails, its table shows what the device would show
   (`HTTP 502`, `Feed request failed`) and the reason is shown under it.
+- **Meetings screen** switches between the two screens, like the previous and
+  next buttons.
 - **Device values** set temperature, humidity (empty = failed sensor read),
   the last successful fetch time as the device would format it, and Wi-Fi
   status.
@@ -56,7 +55,7 @@ and runs it against a canvas version of ESPHome's `it` object
 
 - It is close to the panel, not pixel-exact: the browser renders the Inter
   font slightly differently than ESPHome does.
-- Only Inter is bundled. Other font families are drawn with Inter.
+- Only Inter and the Material Design Icons are bundled. Other font families are drawn with Inter.
 - It understands the C++ the current lambda uses plus common extras
   (`printf`, rectangles, circles, `std::string` methods), and keeps C++ rules
   that change the picture: integer variables, integer division and `(int)`
