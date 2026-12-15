@@ -1,0 +1,5 @@
+shop|Approved|Add a discount code field to the checkout page
+common|Approved|Combine the date helpers into one module with one set o…
+portal|Review req.|Show the order history in the side panel
+api|Changes req.|Validate the postal code before saving an address
+mobile|Merged|Fix crash when opening a photo without a connection

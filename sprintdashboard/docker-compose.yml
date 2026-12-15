@@ -1,0 +1,15 @@
+name: sprintdashboard
+
+services:
+  sprintdashboard:
+    build: .
+    image: sprintdashboard:latest
+    container_name: sprintdashboard
+    restart: unless-stopped
+    ports:
+      - "3033:3033"
+    environment:
+      PORT: "3033"
+      DATA_DIR: "/data"
+    volumes:
+      - ./data:/data

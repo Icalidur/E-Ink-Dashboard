@@ -1,0 +1,531 @@
+substitutions:
+  pin_refresh_button: GPIO3
+  pin_buzzer: GPIO45
+
+  wifi_static_ip: "{{TYCHO_DISPLAY_IP}}"
+  wifi_gateway: "{{OFFICE_GATEWAY}}"
+  wifi_subnet: "{{OFFICE_NETMASK}}"
+  wifi_dns1: "{{OFFICE_DNS1}}"
+  wifi_dns2: "{{OFFICE_DNS2}}"
+
+  # PR feeds served by the SprintDashboard app on spark ({{SPARK_LAN_ADDRESS}}:3033).
+  my_prs_url: "http://{{SPARK_LAN_ADDRESS}}:3033/tycho/epaper/my-prs.txt"
+  review_requests_url: "http://{{SPARK_LAN_ADDRESS}}:3033/tycho/epaper/review-requests.txt"
+  claude_usage_url: "http://{{SPARK_LAN_ADDRESS}}:3033/tycho/epaper/claude-usage.txt"
+
+  # Office timezone (Europe/Amsterdam as a POSIX TZ string) for the footer time.
+  office_tz: "CET-1CEST,M3.5.0,M10.5.0/3"
+
+network:
+  enable_ipv6: false
+
+esphome:
+  name: epaperoffice1
+  friendly_name: EpaperOffice1
+  on_boot:
+    - priority: 200
+      then:
+        - logger.log:
+            level: WARN
+            format: "Boot: always-on WiFi firmware (no deep sleep)"
+    - priority: 600
+      then:
+        - delay: 8s
+        - script.execute: fetch_feeds
+
+esp32:
+  board: esp32-s3-devkitc-1
+  framework:
+    type: esp-idf
+
+logger:
+  level: WARN
+  hardware_uart: USB_SERIAL_JTAG
+
+api:
+  encryption:
+    key: !secret epaperoffice_api_key
+
+ota:
+  - platform: esphome
+    password: !secret epaperoffice_ota_password
+
+time:
+  - platform: sntp
+    id: network_time
+    timezone: Europe/Amsterdam
+    on_time:
+      # Refresh every minute. The panel driver (7.50inV2p) redraws with a
+      # quiet partial refresh and does a full refresh every 15th redraw
+      # (full_update_every in display:), which clears ghosting.
+      - seconds: 0
+        minutes: /1
+        then:
+          - script.execute: fetch_feeds
+  - platform: homeassistant
+    id: ha_time
+    # Without this, ESPHome uses the timezone of the machine that compiles it
+    # (spark runs in UTC), and both clocks share one process timezone: the
+    # footer time showed UTC.
+    timezone: Europe/Amsterdam
+
+http_request:
+  id: http_ha_orders
+  verify_ssl: false
+  timeout: 20s
+  buffer_size_rx: 4096
+  buffer_size_tx: 512
+
+globals:
+  # Feed bodies as fetched (or "HTTP <code>" / "Feed request failed").
+  - id: my_prs_text
+    type: std::string
+    restore_value: no
+    initial_value: '"Loading..."'
+
+  - id: review_prs_text
+    type: std::string
+    restore_value: no
+    initial_value: '"Loading..."'
+
+  # One line for the footer: "Session: 6% - Weekly: 3% - Reset @ 19:29".
+  - id: claude_usage_text
+    type: std::string
+    restore_value: no
+    initial_value: '""'
+
+  # Last fetch where all feeds answered 200: epoch (0 = never) and the
+  # footer text (HH:MM today, dd-mm HH:MM otherwise).
+  - id: last_success_epoch
+    type: int
+    restore_value: no
+    initial_value: '0'
+
+  - id: last_success_str
+    type: std::string
+    restore_value: no
+    initial_value: '""'
+
+  # Set by fetch_feeds when all feeds succeeded; turned into
+  # last_success_epoch by refresh_epaper_display once the clock is valid.
+  - id: fetch_ok
+    type: bool
+    restore_value: no
+    initial_value: 'false'
+
+  - id: feeds_ok_count
+    type: int
+    restore_value: no
+    initial_value: '0'
+
+output:
+  - platform: ledc
+    pin: ${pin_buzzer}
+    id: buzzer_out
+    frequency: 2441Hz
+
+script:
+  - id: reterminal_refresh_button
+    mode: single
+    then:
+      - output.turn_on: buzzer_out
+      - output.ledc.set_frequency:
+          id: buzzer_out
+          frequency: 2441Hz
+      - output.set_level:
+          id: buzzer_out
+          level: "50%"
+      - delay: 80ms
+      - output.set_level:
+          id: buzzer_out
+          level: "0%"
+      - output.turn_off: buzzer_out
+      - delay: 20ms
+      - script.execute: fetch_feeds
+
+  - id: log_room_climate
+    mode: single
+    then:
+      - component.update: sht4x_component
+      - lambda: |-
+          if (!isnan(id(room_temperature).state)) {
+            if (!isnan(id(room_humidity).state)) {
+              ESP_LOGW("epaper_climate", "Temperature: %.1f°C, humidity: %.0f%%",
+                       id(room_temperature).state, id(room_humidity).state);
+            } else {
+              ESP_LOGW("epaper_climate", "Temperature: %.1f°C",
+                       id(room_temperature).state);
+            }
+          } else {
+            ESP_LOGW("epaper_climate", "Temperature read failed");
+          }
+
+  - id: refresh_epaper_display
+    mode: single
+    then:
+      - wait_until:
+          condition:
+            lambda: |-
+              auto t = id(ha_time).now();
+              if (t.is_valid())
+                return true;
+              return id(network_time).now().is_valid();
+          timeout: 10s
+      - lambda: |-
+          auto now = id(ha_time).now();
+          if (!now.is_valid())
+            now = id(network_time).now();
+          // The fetch time is taken here, after the clock wait above, so a
+          // fetch right after boot still gets a real time.
+          if (id(fetch_ok) && now.is_valid()) {
+            id(last_success_epoch) = (int) now.timestamp;
+            id(fetch_ok) = false;
+          }
+          if (id(last_success_epoch) == 0) {
+            id(last_success_str) = "";
+          } else {
+            // Format in a fixed office timezone, not the device's global one:
+            // the global timezone is set by whichever API client answers the
+            // time request, and an `esphome logs` session from spark's UTC
+            // container sets it to UTC (seen 2026-12-14).
+            esphome::time::ParsedTimezone office_tz{};
+            esphome::time::parse_posix_tz("${office_tz}", office_tz);
+            struct tm fetched{};
+            struct tm today_tm{};
+            esphome::time::epoch_to_local_tm((time_t) id(last_success_epoch), office_tz, &fetched);
+            bool today = now.is_valid() &&
+                         esphome::time::epoch_to_local_tm(now.timestamp, office_tz, &today_tm) &&
+                         fetched.tm_year == today_tm.tm_year && fetched.tm_yday == today_tm.tm_yday;
+            char buf[16];
+            strftime(buf, sizeof(buf), today ? "%H:%M" : "%d-%m %H:%M", &fetched);
+            id(last_success_str) = buf;
+          }
+      - delay: 300ms
+      - script.execute: log_room_climate
+      - component.update: epaper_display
+
+  # Fetches the PR feeds and the Claude usage line, then redraws. A failing
+  # feed shows its error in its own place; the footer time only moves when
+  # all three succeed.
+  - id: fetch_feeds
+    mode: single
+    then:
+      - lambda: 'id(feeds_ok_count) = 0;'
+      - http_request.get:
+          url: ${my_prs_url}
+          capture_response: true
+          max_response_buffer_size: 16384
+          on_response:
+            then:
+              - lambda: |-
+                  if (response->status_code == 200) {
+                    id(my_prs_text) = body;
+                    id(feeds_ok_count) += 1;
+                  } else {
+                    ESP_LOGW("epaper_feeds", "My PRs feed HTTP %u", (unsigned) response->status_code);
+                    id(my_prs_text) = std::string("HTTP ") + std::to_string(response->status_code);
+                  }
+          on_error:
+            then:
+              - lambda: |-
+                  ESP_LOGW("epaper_feeds", "My PRs feed request failed");
+                  id(my_prs_text) = "Feed request failed";
+      - http_request.get:
+          url: ${review_requests_url}
+          capture_response: true
+          max_response_buffer_size: 16384
+          on_response:
+            then:
+              - lambda: |-
+                  if (response->status_code == 200) {
+                    id(review_prs_text) = body;
+                    id(feeds_ok_count) += 1;
+                  } else {
+                    ESP_LOGW("epaper_feeds", "Review requests feed HTTP %u", (unsigned) response->status_code);
+                    id(review_prs_text) = std::string("HTTP ") + std::to_string(response->status_code);
+                  }
+          on_error:
+            then:
+              - lambda: |-
+                  ESP_LOGW("epaper_feeds", "Review requests feed request failed");
+                  id(review_prs_text) = "Feed request failed";
+      - http_request.get:
+          url: ${claude_usage_url}
+          capture_response: true
+          max_response_buffer_size: 1024
+          on_response:
+            then:
+              - lambda: |-
+                  if (response->status_code == 200) {
+                    id(claude_usage_text) = body;
+                    id(feeds_ok_count) += 1;
+                  } else {
+                    ESP_LOGW("epaper_feeds", "Claude usage feed HTTP %u", (unsigned) response->status_code);
+                    id(claude_usage_text) = std::string("Claude usage: HTTP ") + std::to_string(response->status_code);
+                  }
+          on_error:
+            then:
+              - lambda: |-
+                  ESP_LOGW("epaper_feeds", "Claude usage feed request failed");
+                  id(claude_usage_text) = "Claude usage: request failed";
+      - lambda: 'id(fetch_ok) = id(feeds_ok_count) == 3;'
+      - script.execute: refresh_epaper_display
+
+interval:
+  - interval: 1min
+    then:
+      - script.execute: log_room_climate
+
+  - interval: 5min
+    then:
+      - lambda: |-
+          ESP_LOGW("epaper", "Alive: WiFi %s",
+                   wifi::global_wifi_component->is_connected() ? "up" : "down");
+
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+  reboot_timeout: 0s
+  power_save_mode: none
+  fast_connect: true
+  use_address: ${wifi_static_ip}
+
+  manual_ip:
+    static_ip: ${wifi_static_ip}
+    gateway: ${wifi_gateway}
+    subnet: ${wifi_subnet}
+    dns1: ${wifi_dns1}
+    dns2: ${wifi_dns2}
+
+  on_connect:
+    then:
+      - logger.log:
+          level: WARN
+          format: "WiFi connected"
+
+  on_disconnect:
+    then:
+      - logger.log:
+          level: WARN
+          format: "WiFi disconnected"
+
+  ap:
+    ssid: "Epaper2 Fallback Hotspot"
+    password: !secret epaperoffice_ap_password
+    ap_timeout: 0s
+
+binary_sensor:
+  - platform: gpio
+    id: reterminal_refresh_btn
+    pin:
+      number: ${pin_refresh_button}
+      mode:
+        input: true
+        pullup: true
+      inverted: true
+    name: "reTerminal refresh"
+    internal: true
+    filters:
+      - delayed_on: 80ms
+      - delayed_off: 40ms
+    on_press:
+      then:
+        - script.execute: reterminal_refresh_button
+
+font:
+  - file: "gfonts://Inter@700"
+    id: myFont
+    size: 22
+
+  - file: "gfonts://Inter@400"
+    id: smallFont
+    size: 16
+
+  # Bold at table size, for the fetch time in the footer.
+  - file: "gfonts://Inter@700"
+    id: smallBoldFont
+    size: 16
+
+spi:
+  clk_pin: GPIO7
+  mosi_pin: GPIO9
+
+i2c:
+  sda: GPIO19
+  scl: GPIO20
+
+sensor:
+  - platform: sht4x
+    id: sht4x_component
+    address: 0x44
+    update_interval: never
+    temperature:
+      name: "Office temperature"
+      id: room_temperature
+      filters:
+        - offset: -1.3
+    humidity:
+      name: "Office humidity"
+      id: room_humidity
+
+display:
+  - platform: waveshare_epaper
+    id: epaper_display
+    # 7.50inV2p: the partial-refresh driver for the Waveshare 7.5" V2 panel.
+    # 7.50inv2 only does full (flashing) refreshes and has no full_update_every.
+    model: 7.50inV2p
+    full_update_every: 15
+    cs_pin: GPIO10
+    dc_pin: GPIO11
+    reset_pin:
+      number: GPIO12
+      inverted: false
+    busy_pin:
+      number: GPIO13
+      inverted: true
+    update_interval: never
+    lambda: |-
+      it.fill(COLOR_OFF);
+
+      const int x_repo = 12;
+      const int x_col2 = 132;      // Status or Author
+      const int x_title = 252;     // col2 is 120 px: fits a 13-character author
+      const int x_end = 788;
+      const int line_h = 20;
+      const int rows_top = 74;     // first row of My PRs
+      const int rows_bottom = 452; // rows end above the footer
+      const int section_gap = 28;  // one empty 20 px line + 8 px before "Review requests"
+      const int section_head = 56; // "Review requests" title + column header
+
+      // Number of non-empty lines in a feed.
+      auto count_lines = [&](std::string text) -> int {
+        int n = 0;
+        size_t start = 0;
+        while (start < text.size()) {
+          size_t end = text.find('\n', start);
+          if (end == std::string::npos)
+            end = text.size();
+          std::string line = text.substr(start, end - start);
+          start = end + 1;
+          if (!line.empty() && line.back() == '\r')
+            line.pop_back();
+          if (!line.empty())
+            n++;
+        }
+        return n;
+      };
+
+      // Column header with a line under it; returns the y of the first row.
+      auto draw_header = [&](int y, std::string col2) -> int {
+        it.print(x_repo, y, id(smallFont), "Repo");
+        it.print(x_col2, y, id(smallFont), col2.c_str());
+        it.print(x_title, y, id(smallFont), "PR title");
+        it.line(x_repo, y + 20, x_end, y + 20);
+        return y + 26;
+      };
+
+      // Draws up to `rows` rows of a feed (repo|col2|title per line, or a
+      // message such as "HTTP 502"). A longer feed ends with "+N more".
+      // Returns the y below the last row.
+      auto draw_rows = [&](std::string text, int y, int rows) -> int {
+        int total = count_lines(text);
+        if (total == 0) {
+          it.print(x_repo, y, id(smallFont), "None");
+          return y + line_h;
+        }
+        int shown = total > rows ? rows - 1 : total;
+        int drawn = 0;
+        size_t start = 0;
+        while (start < text.size() && drawn < shown) {
+          size_t end = text.find('\n', start);
+          if (end == std::string::npos)
+            end = text.size();
+          std::string line = text.substr(start, end - start);
+          start = end + 1;
+          if (!line.empty() && line.back() == '\r')
+            line.pop_back();
+          if (line.empty())
+            continue;
+          size_t bar1 = line.find('|');
+          if (bar1 == std::string::npos) {
+            it.print(x_repo, y, id(smallFont), line.c_str());
+          } else {
+            size_t bar2 = line.find('|', bar1 + 1);
+            std::string col1 = line.substr(0, bar1);
+            std::string col2 = bar2 == std::string::npos ? line.substr(bar1 + 1)
+                                                         : line.substr(bar1 + 1, bar2 - bar1 - 1);
+            std::string title = bar2 == std::string::npos ? std::string("") : line.substr(bar2 + 1);
+            it.print(x_repo, y, id(smallFont), col1.c_str());
+            it.print(x_col2, y, id(smallFont), col2.c_str());
+            if (!title.empty())
+              it.print(x_title, y, id(smallFont), title.c_str());
+          }
+          y += line_h;
+          drawn++;
+        }
+        if (total > shown) {
+          char more[24];
+          snprintf(more, sizeof(more), "+%d more", total - shown);
+          it.print(x_repo, y, id(smallFont), more);
+          y += line_h;
+        }
+        return y;
+      };
+
+      // --- Top line: "My PRs" left, climate right ---
+      it.print(x_repo, 12, id(myFont), "My PRs");
+      {
+        std::string climate;
+        if (!isnan(id(room_temperature).state)) {
+          char buf[16];
+          snprintf(buf, sizeof(buf), "%.1f°C", id(room_temperature).state);
+          climate += buf;
+        }
+        if (!isnan(id(room_humidity).state)) {
+          char buf[16];
+          snprintf(buf, sizeof(buf), "   %.0f%%", id(room_humidity).state);
+          climate += buf;
+        }
+        if (!climate.empty()) {
+          it.print(x_end, 12, id(myFont), TextAlign::TOP_RIGHT, climate.c_str());
+        }
+      }
+      it.line(x_repo, 40, x_end, 40);
+
+      // --- Split the rows between the two tables ---
+      // Both fit: all rows. Otherwise a list shorter than half keeps its
+      // length and the other gets the rest; else half each (My PRs gets the
+      // odd row). An empty table still takes one row for "None".
+      std::string mine = id(my_prs_text);
+      std::string reviews = id(review_prs_text);
+      int n1 = std::max(count_lines(mine), 1);
+      int n2 = std::max(count_lines(reviews), 1);
+      int budget = (rows_bottom - rows_top - section_gap - section_head) / line_h;
+      int rows1 = n1;
+      int rows2 = n2;
+      if (n1 + n2 > budget) {
+        int half = budget / 2;
+        if (n1 <= half) {
+          rows2 = budget - n1;
+        } else if (n2 <= half) {
+          rows1 = budget - n2;
+        } else {
+          rows1 = budget - half;
+          rows2 = half;
+        }
+      }
+
+      // --- Tables ---
+      int y = draw_rows(mine, draw_header(48, "Status"), rows1);
+      y += section_gap;
+      it.print(x_repo, y, id(myFont), "Review requests");
+      draw_rows(reviews, draw_header(y + 30, "Author"), rows2);
+
+      // --- Footer: Claude usage left (Wi-Fi warning instead when Wi-Fi is
+      // down), last successful fetch right ---
+      if (!wifi::global_wifi_component->is_connected()) {
+        it.print(x_repo, 472, id(smallFont), TextAlign::BOTTOM_LEFT, "WiFi: not connected");
+      } else {
+        it.print(x_repo, 472, id(smallFont), TextAlign::BOTTOM_LEFT, id(claude_usage_text).c_str());
+      }
+      it.print(x_end, 472, id(smallBoldFont), TextAlign::BOTTOM_RIGHT, id(last_success_str).c_str());

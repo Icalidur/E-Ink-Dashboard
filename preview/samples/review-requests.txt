@@ -1,0 +1,4 @@
+search|octocat|Sort the results by date when the query is empty
+shop|maria-exampl…|DEMO-12 Faster loading of the product list with paging
+shop|maria-exampl…|DEMO-15 Rebuild the category menu once per import
+viewer|Alex|Faster loading of large images with streaming

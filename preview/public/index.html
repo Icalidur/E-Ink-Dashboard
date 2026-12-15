@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>E-paper preview</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <header>
+    <h1>E-paper preview</h1>
+    <p id="status">Loading…</p>
+  </header>
+
+  <main>
+    <section class="screen">
+      <div class="frame" id="frame">
+        <canvas id="screen" width="800" height="480" aria-label="Preview of the e-paper screen"></canvas>
+      </div>
+      <p class="hint">Drawn from the display's YAML in <code>esphome/</code>. Redraws when you save it. Close to the real panel, not pixel-exact.</p>
+      <div id="errors" class="errors" role="alert" hidden></div>
+    </section>
+
+    <aside class="controls">
+      <fieldset>
+        <legend>PR feeds</legend>
+        <label>Source
+          <select id="source">
+            <option value="sample">Sample files (preview/samples/)</option>
+            <option value="local">Local sprintdashboard (localhost:3033)</option>
+            <option value="spark">Live on spark (needs .env and the VPN)</option>
+          </select>
+        </label>
+        <button type="button" id="refetch">Fetch again</button>
+        <h3>My PRs</h3>
+        <p id="my-prs-note" class="note"></p>
+        <pre id="my-prs-text" class="feed"></pre>
+        <h3>Review requests</h3>
+        <p id="review-requests-note" class="note"></p>
+        <pre id="review-requests-text" class="feed"></pre>
+        <h3>Claude usage</h3>
+        <p id="claude-usage-note" class="note"></p>
+        <pre id="claude-usage-text" class="feed"></pre>
+      </fieldset>
+
+      <fieldset>
+        <legend>Device values</legend>
+        <label>Temperature (°C) <input id="temp" type="number" step="0.1" value="21.4"></label>
+        <label>Humidity (%) <input id="hum" type="number" step="1" value="45"></label>
+        <p class="note">Leave a value empty to simulate a failed sensor read.</p>
+        <label>Last successful fetch <input id="updated" type="text"></label>
+        <p class="note">The device shows HH:MM when that fetch was today, dd-mm HH:MM otherwise.</p>
+        <button type="button" id="now">Now</button>
+        <label class="check"><input id="wifi" type="checkbox" checked> Wi-Fi connected</label>
+      </fieldset>
+
+      <fieldset>
+        <legend>View</legend>
+        <label>Zoom
+          <select id="zoom">
+            <option value="1">1×</option>
+            <option value="2">2×</option>
+          </select>
+        </label>
+      </fieldset>
+    </aside>
+  </main>
+
+  <script type="module" src="/app.js"></script>
+</body>
+</html>

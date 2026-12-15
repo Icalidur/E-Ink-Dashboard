@@ -1,0 +1,19 @@
+# --- Never commit ---
+# Addresses, paths and names of the real setup (.env.example is the template)
+.env
+**/.env
+# Passwords of the displays
+**/secrets.yaml
+
+# --- Data: pushed by someone's PC, or owned by spark ---
+sprintdashboard/data/
+
+# --- Build output and dependencies ---
+node_modules/
+**/.esphome/
+
+# --- Backups made before editing on spark ---
+*.bak-*
+
+# --- Local Claude Code settings ---
+.claude/settings.local.json

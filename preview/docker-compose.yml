@@ -1,0 +1,26 @@
+name: epaper-preview
+
+services:
+  preview:
+    build: .
+    image: epaper-preview:latest
+    container_name: epaper-preview
+    ports:
+      # Only this PC: YAML errors can echo lines of the config, which holds passwords.
+      - "127.0.0.1:8080:8080"
+    env_file:
+      # SPARK_ADDRESS, for the live feeds. Without .env only those don't work.
+      - path: ../.env
+        required: false
+    environment:
+      # Another display: set DISPLAY_NAME and CONFIG_FILE before docker compose up.
+      DISPLAY_NAME: "${DISPLAY_NAME:-tycho}"
+      CONFIG_FILE: "${CONFIG_FILE:-epaperoffice.yaml}"
+      # Local sprintdashboard on this PC (see README.md).
+      LOCAL_DASHBOARD: "http://host.docker.internal:3033"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      # Read-only: the preview never changes the firmware config.
+      - ../esphome:/config:ro
+      - ./samples:/samples:ro
