@@ -17,6 +17,8 @@ online, allDay }] } }`).
 - **`+x`** at the right end of that row, above the fetch time: the other
   meetings still to come on the same day as the one shown. Nothing when there
   are none. Of two meetings with one start time, one is shown and one counted.
+- A next meeting that is tomorrow has the short date after its time:
+  `09:00 - 09:15 Wed 16 Dec`.
 - All-day items are not in the row and not in `+x`.
 - Nothing left today or tomorrow: `No upcoming meetings`.
 - **Meetings screen**: `Today - Tue 15 Dec` and `Tomorrow - Wed 16 Dec`, one

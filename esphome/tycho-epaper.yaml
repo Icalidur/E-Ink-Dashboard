@@ -64,7 +64,7 @@ time:
     on_time:
       # Refresh every minute. The panel driver (7.50inV2p) redraws with a
       # quiet partial refresh and does a full refresh every 15th redraw
-      # (full_update_every in display:), which clears ghosting.
+      # (see draw_screen), which clears ghosting.
       - seconds: 0
         minutes: /1
         then:
@@ -120,6 +120,13 @@ globals:
     type: bool
     restore_value: no
     initial_value: 'false'
+
+  # Redraws since the last full refresh, that one included; -1 = nothing drawn
+  # yet. See draw_screen.
+  - id: redraws
+    type: int
+    restore_value: no
+    initial_value: '-1'
 
   # Last fetch where all feeds answered 200: epoch (0 = never) and the
   # footer text (HH:MM today, dd-mm HH:MM otherwise).
@@ -177,7 +184,87 @@ script:
     mode: single
     then:
       - lambda: 'id(show_meetings) = !id(show_meetings);'
-      - component.update: epaper_display
+      - script.execute:
+          id: draw_screen
+          quick: true
+
+  # Draws the display lambda and sends it to the panel. Use this instead of
+  # component.update: the driver's own display() sends the 48,000 bytes one by
+  # one, which takes seconds and blocks everything else. This gives the panel
+  # the same commands as WaveshareEPaper7P5InV2P::display() (ESPHome 2026.3),
+  # but sends the picture in blocks.
+  #
+  # Every 15th time it's a full, flashing refresh, which clears ghosting.
+  # quick: never now; the next one that isn't quick does it.
+  - id: draw_screen
+    mode: single
+    parameters:
+      quick: bool
+    then:
+      - lambda: |-
+          using Driver = esphome::waveshare_epaper::WaveshareEPaper7P5InV2P;
+          // Opens up the parts of the driver that are protected.
+          struct Panel : public Driver {
+            static void draw(Driver &d) { (d.*(&Panel::do_update_))(); }
+            static const uint8_t *picture(Driver &d) { return d.*(&Panel::buffer_); }
+            static void start_data(Driver &d) { (d.*(&Panel::start_data_))(); }
+          };
+          Driver &panel = *id(epaper_display);
+          const uint32_t length = 800 * 480 / 8;
+
+          auto send_picture = [&](uint8_t command, bool inverted) {
+            panel.command(command);
+            delay(2);
+            const uint8_t *picture = Panel::picture(panel);
+            alignas(4) uint8_t block[512];
+            Panel::start_data(panel);
+            for (uint32_t pos = 0; pos < length; pos += sizeof(block)) {
+              uint32_t n = std::min<uint32_t>(sizeof(block), length - pos);
+              for (uint32_t i = 0; i < n; i++)
+                block[i] = inverted ? ~picture[pos + i] : picture[pos + i];
+              panel.write_array(block, n);
+            }
+            panel.disable();
+            App.feed_wdt();
+          };
+
+          const uint32_t t_start = millis();
+          Panel::draw(panel);
+          const uint32_t t_drawn = millis();
+
+          const int full_every = 15;
+          bool full = id(redraws) < 0 || (id(redraws) >= full_every && !quick);
+
+          panel.command(0x04);  // power on
+          delay(200);
+          panel.wait_until_idle_();
+          panel.command(0x50);  // VCOM and data interval
+          panel.data(0xA9);
+          panel.data(0x07);
+          if (full) {
+            panel.command(0xE5);  // fast full refresh
+            panel.data(0x5A);
+            panel.command(0x92);  // leave partial mode
+            send_picture(0x10, true);
+            send_picture(0x13, false);
+          } else {
+            panel.command(0xE5);  // partial refresh
+            panel.data(0x6E);
+            panel.command(0x91);  // partial mode, with the whole screen as window
+            panel.command(0x90);
+            for (uint8_t b : {0x00, 0x00, 799 >> 8, 799 & 0xFF, 0x00, 0x00, 479 >> 8, 479 & 0xFF, 0x01})
+              panel.data(b);
+            send_picture(0x13, false);
+          }
+          const uint32_t t_sent = millis();
+          panel.command(0x12);  // refresh
+          delay(100);
+          panel.wait_until_idle_();
+          panel.command(0x02);  // power off
+          panel.wait_until_idle_();
+          id(redraws) = full ? 1 : id(redraws) + 1;
+          ESP_LOGW("epaper", "%s redraw: %u ms drawing, %u ms sending, %u ms panel", full ? "Full" : "Quiet",
+                   (unsigned) (t_drawn - t_start), (unsigned) (t_sent - t_drawn), (unsigned) (millis() - t_sent));
 
   - id: log_room_climate
     mode: single
@@ -238,7 +325,9 @@ script:
           }
       - delay: 300ms
       - script.execute: log_room_climate
-      - component.update: epaper_display
+      - script.execute:
+          id: draw_screen
+          quick: false
 
   # Fetches all feeds, then redraws. A failing feed shows its error in its own
   # place; the footer time only moves when all of them succeed.
@@ -488,9 +577,9 @@ display:
   - platform: waveshare_epaper
     id: epaper_display
     # 7.50inV2p: the partial-refresh driver for the Waveshare 7.5" V2 panel.
-    # 7.50inv2 only does full (flashing) refreshes and has no full_update_every.
+    # 7.50inv2 only does full (flashing) refreshes. Drawn by the script
+    # draw_screen, never by component.update.
     model: 7.50inV2p
-    full_update_every: 15
     cs_pin: GPIO10
     dc_pin: GPIO11
     reset_pin:
@@ -557,16 +646,18 @@ display:
         return end == std::string::npos ? line.substr(start) : line.substr(start, end - start);
       };
 
-      // One meeting: time|online|name.
+      // One meeting: time|online|name. A time with a date after it ("09:00 -
+      // 09:15 Wed 16 Dec") moves the rest to the right.
       auto draw_meeting = [&](std::string line, int y, bool bold_time) {
         std::string when = field(line, 0, false);
+        int shift = when.size() > 13 ? 92 : 0;
         if (bold_time)
           it.print(x_repo, y, id(smallBoldFont), when.c_str());
         else
           it.print(x_repo, y, id(smallFont), when.c_str());
         if (field(line, 1, false) == "online")
-          it.print(x_icon, y + line_h / 2, id(iconFont), TextAlign::CENTER_LEFT, "${icon_online}");
-        it.print(x_name, y, id(smallFont), field(line, 2, true).c_str());
+          it.print(x_icon + shift, y + line_h / 2, id(iconFont), TextAlign::CENTER_LEFT, "${icon_online}");
+        it.print(x_name + shift, y, id(smallFont), field(line, 2, true).c_str());
       };
 
       // One PR: repo|col2|title.

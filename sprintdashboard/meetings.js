@@ -9,6 +9,7 @@ import { office } from './sources.js';
 
 const SHOWN_AFTER_START_MS = 10 * 60 * 1000;
 const MAX_NAME = 60;
+const MAX_NAME_WITH_DATE = 48; // in the row, when the time has a date after it
 const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
@@ -32,7 +33,7 @@ export const NO_UPCOMING = 'No upcoming meetings';
 // The next meeting of today or tomorrow, until 10 minutes after its start:
 //   +x|time|online|name
 // x is how many other meetings still come that day; without any, it's empty.
-// All-day items don't count.
+// A meeting of tomorrow has its date after the time. All-day items don't count.
 export function formatNextMeeting(meetings, now) {
   const tomorrow = nextDay(office(now).date);
   const coming = parse(meetings).filter(
@@ -40,7 +41,13 @@ export function formatNextMeeting(meetings, now) {
   if (coming.length === 0) return NO_UPCOMING;
   const [next, ...others] = coming;
   const more = others.filter((m) => m.firstDay === next.firstDay).length;
-  return `${more ? `+${more}` : ''}|${line({ ...next, time: timeOn(next, next.firstDay) })}`;
+  let time = timeOn(next, next.firstDay);
+  let { name } = next;
+  if (next.firstDay === tomorrow) {
+    time += ` ${dayTitle(tomorrow)}`;
+    name = cut(name, MAX_NAME_WITH_DATE);
+  }
+  return `${more ? `+${more}` : ''}|${line({ ...next, time, name })}`;
 }
 
 // The feeds. In the row on the main screen, a message has to say what it's about.
@@ -81,9 +88,10 @@ const line = (m) => `${m.time}|${m.online ? 'online' : ''}|${m.name}`;
 
 function cleanName(name) {
   const text = String(name ?? '').replace(/\s+/g, ' ').trim();
-  if (!text) return '(no title)';
-  return text.length > MAX_NAME ? `${text.slice(0, MAX_NAME - 1)}…` : text;
+  return cut(text || '(no title)', MAX_NAME);
 }
+
+const cut = (text, max) => (text.length > max ? `${text.slice(0, max - 1)}…` : text);
 
 // Days are "2026-12-15". As UTC dates they have no clock changes.
 function nextDay(day) {

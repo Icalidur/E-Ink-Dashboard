@@ -28,8 +28,14 @@ test('a meeting stays until 10 minutes after its start', () => {
   assert.equal(formatNextMeeting(WEEK, at('09:10')), '|13:00 - 14:00||Private');
 });
 
-test('after the last meeting of today it is the first of tomorrow, with the number of tomorrow', () => {
-  assert.equal(formatNextMeeting(WEEK, at('13:10')), '+1|09:00 - 09:15|online|Daily standup');
+test('after the last meeting of today it is the first of tomorrow, with its date and the number of tomorrow', () => {
+  assert.equal(formatNextMeeting(WEEK, at('13:10')), '+1|09:00 - 09:15 Wed 16 Dec|online|Daily standup');
+});
+
+test('next to a date, a long name is cut shorter', () => {
+  const long = [m(16, '09:00', '10:00', 'x'.repeat(80))];
+  assert.equal(formatNextMeeting(long, at('08:00')), `|09:00 - 10:00 Wed 16 Dec||${'x'.repeat(47)}…`);
+  assert.match(formatMeetings(long, at('08:00')), /\|x{59}…$/);
 });
 
 test('nothing left, or only all-day items: no upcoming meetings', () => {

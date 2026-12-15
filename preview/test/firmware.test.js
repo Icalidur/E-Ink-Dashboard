@@ -141,6 +141,12 @@ test('the last meeting of the day has no number, and a meeting that is not onlin
   assert.deepEqual(p.filter((x) => x.y === 429).map((x) => x.text), ['13:00 - 14:00', 'Private']);
 });
 
+test('a time with a date moves the icon and the name to the right', () => {
+  const p = draw({ mine: rows(1), next: '+1|09:00 - 09:15 Wed 16 Dec|online|Daily standup' });
+  assert.deepEqual(p.filter((x) => x.y === 429 || x.y === 439).map((x) => [x.x, x.text]),
+    [[12, '09:00 - 09:15 Wed 16 Dec'], [224, ICON], [252, 'Daily standup'], [788, '+1']]);
+});
+
 test('a message instead of a next meeting is printed across the row; nothing when away', () => {
   const p = draw({ mine: rows(1), next: 'No upcoming meetings' });
   assert.deepEqual([at(p, 'No upcoming meetings').x, at(p, 'No upcoming meetings').y], [12, 429]);
