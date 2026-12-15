@@ -152,7 +152,8 @@ output:
     frequency: 2441Hz
 
 script:
-  - id: beep
+  # Beeps, because a refresh may not change anything on the screen.
+  - id: reterminal_refresh_button
     mode: single
     then:
       - output.turn_on: buzzer_out
@@ -168,21 +169,13 @@ script:
           level: "0%"
       - output.turn_off: buzzer_out
       - delay: 20ms
-
-  - id: reterminal_refresh_button
-    mode: single
-    then:
-      - script.execute: beep
-      - script.wait: beep
       - script.execute: fetch_feeds
 
   # Previous and next: there are two screens, so both go to the other one. It
-  # draws what was fetched last.
+  # draws what was fetched last. No beep: the new screen is the feedback.
   - id: switch_screen
     mode: single
     then:
-      - script.execute: beep
-      - script.wait: beep
       - lambda: 'id(show_meetings) = !id(show_meetings);'
       - component.update: epaper_display
 

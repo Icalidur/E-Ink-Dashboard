@@ -27,6 +27,8 @@ online, allDay }] } }`).
 - The previous and next buttons both switch to the other screen, without
   fetching. The choice stays until the next press; the main screen after a
   restart. The refresh button does what it did.
+- Previous and next don't beep: the other screen is the feedback. The refresh
+  button does, because a refresh may not change anything you can see.
 
 ## Non-goals
 
